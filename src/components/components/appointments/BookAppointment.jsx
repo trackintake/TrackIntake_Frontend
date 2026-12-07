@@ -5,6 +5,7 @@ import { useAuth } from "../../context/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
 import { Calendar, Clock, User, ChevronRight, CalendarDays, Video, Users, Building2, X, MapPin, Sparkles, CheckCircle2, DollarSign, Award, ShieldCheck, FileText, Check, Star, Info } from "lucide-react";
 import { payConsultationFee, verifyPayment } from "../../../api/subscriptionService";
+import { useSubscription } from "../../../hook/useSubscription";
 import { toast } from "react-toastify";
 
 // In-memory module caches to eliminate repeat network waterfalls
@@ -66,6 +67,14 @@ export const extractErrorMessage = (error, fallback = "Booking failed. Try again
 
 const BookAppointment = ({ onBooked }) => {
   const { user } = useAuth();
+  const { subscription } = useSubscription();
+  const hasFreeConsultAvailable = Boolean(
+    subscription?.has_plan &&
+      subscription?.is_active &&
+      subscription?.plan?.appointment_allowed &&
+      (Math.max(subscription?.plan?.inhouse_consults || 0, subscription?.plan?.expert_consults || 0) === 0 ||
+        Math.max(subscription?.remaining_inhouse ?? 0, subscription?.remaining_expert ?? 0) > 0)
+  );
 
   const [appointmentCategory, setAppointmentCategory] = useState("IN_HOUSE"); // IN_HOUSE | EXPERT
   const [appointmentType, setAppointmentType] = useState("VIRTUAL"); // VIRTUAL | IN_PERSON
@@ -288,6 +297,7 @@ const BookAppointment = ({ onBooked }) => {
       setCaseConditions([]);
       setCaseSlot(null);
       await fetchSlots();
+      window.dispatchEvent(new Event("subscription_updated"));
       onBooked?.();
     } catch (err) {
       const msg = extractErrorMessage(err, "Failed to submit case request. Please try again.");
@@ -355,6 +365,7 @@ const BookAppointment = ({ onBooked }) => {
       setBookingReason("");
       setBookingConditions([]);
       await fetchSlots();
+      window.dispatchEvent(new Event("subscription_updated"));
       onBooked?.();
 
     } catch (error) {
@@ -701,11 +712,17 @@ const BookAppointment = ({ onBooked }) => {
               {/* Consultation Fee Status */}
               <div className="p-3.5 rounded-xl bg-orange-50/50 border border-orange-200 flex items-center justify-between text-xs">
                 <span className="text-neutral-700 font-bold">Consultation Rate:</span>
-                <span className="font-black text-sm text-[#F26722] bg-white px-2.5 py-1 rounded-lg border border-orange-200 shadow-xs">
-                  ₹{appointmentType === "IN_PERSON" 
-                    ? (confirmSlot?.offline_price ?? confirmSlot?.price ?? nutritionistInfo?.offline_price ?? 0) 
-                    : (confirmSlot?.online_price ?? confirmSlot?.price ?? nutritionistInfo?.online_price ?? 0)}
-                </span>
+                {hasFreeConsultAvailable ? (
+                  <span className="font-black text-sm text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 shadow-xs">
+                    Free with Plan
+                  </span>
+                ) : (
+                  <span className="font-black text-sm text-[#F26722] bg-white px-2.5 py-1 rounded-lg border border-orange-200 shadow-xs">
+                    ₹{appointmentType === "IN_PERSON" 
+                      ? (confirmSlot?.offline_price ?? confirmSlot?.price ?? nutritionistInfo?.offline_price ?? 0) 
+                      : (confirmSlot?.online_price ?? confirmSlot?.price ?? nutritionistInfo?.online_price ?? 0)}
+                  </span>
+                )}
               </div>
 
               {/* Reason for Consultation */}
@@ -892,6 +909,7 @@ const BookAppointment = ({ onBooked }) => {
           loading={loading}
           pendingSlotId={pendingSlotId}
           onViewProfile={(nutri) => setProfileModalNutri(nutri)}
+          hasFreeConsultAvailable={hasFreeConsultAvailable}
         />
       </div>
     </div>
@@ -920,6 +938,7 @@ const BookingForm = ({
   loading,
   pendingSlotId,
   onViewProfile,
+  hasFreeConsultAvailable = false,
 }) => {
   const isOnline = appointmentType === "VIRTUAL";
   const onlinePrice = nutritionistInfo?.online_price;
@@ -1168,7 +1187,18 @@ const BookingForm = ({
                 <div>
                   <h4 className="text-xs font-black text-black">Virtual Video Consultation</h4>
                   <p className="text-[11px] text-neutral-600 font-semibold mt-0.5">
-                    Rate: <span className="font-black text-[#F26722]">₹{onlinePrice ?? 0}</span>
+                    {hasFreeConsultAvailable ? (
+                      <span className="inline-flex items-center gap-1 font-black text-emerald-700">
+                        Free with Plan
+                        {(onlinePrice ?? 0) > 0 && (
+                          <span className="line-through text-neutral-400 font-medium">₹{onlinePrice}</span>
+                        )}
+                      </span>
+                    ) : (
+                      <>
+                        Rate: <span className="font-black text-[#F26722]">₹{onlinePrice ?? 0}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </button>
@@ -1194,7 +1224,18 @@ const BookingForm = ({
                 <div>
                   <h4 className="text-xs font-black text-black">In-Clinic Consultation</h4>
                   <p className="text-[11px] text-neutral-600 font-semibold mt-0.5">
-                    Rate: <span className="font-black text-[#F26722]">₹{offlinePrice ?? 0}</span>
+                    {hasFreeConsultAvailable ? (
+                      <span className="inline-flex items-center gap-1 font-black text-emerald-700">
+                        Free with Plan
+                        {(offlinePrice ?? 0) > 0 && (
+                          <span className="line-through text-neutral-400 font-medium">₹{offlinePrice}</span>
+                        )}
+                      </span>
+                    ) : (
+                      <>
+                        Rate: <span className="font-black text-[#F26722]">₹{offlinePrice ?? 0}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </button>

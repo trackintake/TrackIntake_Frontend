@@ -113,7 +113,10 @@ const AppointmentDetailModal = ({
   const p = appointment?.patient_details || {};
   const n = appointment?.nutritionist_details || {};
   const slot = appointment?.slot || {};
-  const price = appointment?.price || (isVirtual ? n.online_price : n.offline_price) || slot.price || 0;
+  const price =
+    appointment?.fee_amount !== undefined && appointment?.fee_amount !== null
+      ? Number(appointment.fee_amount)
+      : (appointment?.price ?? (isVirtual ? n.online_price : n.offline_price) ?? slot.price ?? 0);
   const isPayAtClinic = appointment?.appointment_type === "IN_PERSON" && appointment?.offline_payment_required === false;
 
   const handleCopyLink = () => {
@@ -741,7 +744,9 @@ const AppointmentDetailModal = ({
                   <span className="text-sm font-black text-[#F26722]">
                     ₹{price}{" "}
                     <span className="text-[10px] font-bold text-neutral-800 block">
-                      {isPayAtClinic
+                      {price === 0 && appointment?.payment_status === "PAID"
+                        ? "Included in Plan"
+                        : isPayAtClinic
                         ? appointment?.payment_status === "PAID"
                           ? "Paid at Clinic"
                           : "Pay at Clinic (Unpaid)"

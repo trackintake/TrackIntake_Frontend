@@ -9,7 +9,7 @@ import {
   getMySubscription,
   extractApiError,
 } from "../../api/subscriptionService";
-import { getPlanBenefits } from "../../api/planBenefits";
+import { getPlanBenefits, getPlanFeatureMatrix } from "../../api/planBenefits";
 import FreePlanConfirmModal from "./FreePlanConfirmModal";
 import { loadRazorpayScript } from "../../services/razorpay";
 import {
@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   Zap,
   Check,
+  X,
   CreditCard,
   RefreshCw,
   Star,
@@ -231,7 +232,7 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
   };
 
   // If active and feature is allowed, render guarded children immediately
-  if (hasActiveSubscription && isFeatureAllowed) {
+  if (role === "nutritionist" || (hasActiveSubscription && isFeatureAllowed)) {
     return children;
   }
 
@@ -301,7 +302,7 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
               ? `Your current tier (${activePlan?.name || "Active Tier"}) does not support ${featureName || "this feature"}. Upgrade to one of the higher-tier plans below to unlock this capability immediately.`
               : role === "nutritionist"
               ? "Select an active practitioner subscription to manage client appointments, issue diet plans, conduct live consultations, and access clinical analytics."
-              : "Subscribe to unlock personalized AI meal planning, track macros & water logs, and get direct consultations with certified clinical nutritionists."}
+              : "Subscribe to unlock personalized meal planning, track macros & water logs, and get direct consultations with certified clinical nutritionists."}
           </p>
 
           {role === "nutritionist" && !hasActiveSubscription && (
@@ -363,7 +364,10 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
           <div className={`grid grid-cols-1 ${plans.length === 1 ? "max-w-md mx-auto" : plans.length === 2 ? "md:grid-cols-2 max-w-3xl mx-auto" : "md:grid-cols-2 lg:grid-cols-3 max-w-6xl mx-auto"} gap-6 sm:gap-8 items-stretch`}>
             {plans.map((plan, idx) => {
               const isPopular = idx === 1 || plan.name.toLowerCase().includes("pro") || plan.name.toLowerCase().includes("gold");
-              const benefits = getPlanBenefits(plan);
+              const featureItems =
+                role === "user"
+                  ? getPlanFeatureMatrix(plan)
+                  : getPlanBenefits(plan).map((label) => ({ label, included: true }));
               const isPurchasing = purchasingId === plan.id;
               const isCurrentPlan = activePlan?.id === plan.id;
               const includesRequestedFeature = feature ? Boolean(plan[feature] === true || plan[feature] > 0) : true;
@@ -393,12 +397,6 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
                         <Flame className="w-3.5 h-3.5" /> Most Popular
                       </span>
                     ) : null}
-
-                    {feature && includesRequestedFeature && !isCurrentPlan && (
-                      <span className="px-3 py-1 rounded-full bg-blue-600 text-white font-bold text-[10px] uppercase tracking-wider shadow-sm flex items-center gap-1">
-                        <Sparkles className="w-3 h-3" /> Includes {featureName || "Feature"}
-                      </span>
-                    )}
                   </div>
 
                   {/* Plan Content */}
@@ -425,17 +423,25 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
                     </div>
 
                     {/* Features List */}
-                    <div className="space-y-3 pt-4 border-t border-[var(--color-border-default)] mb-8">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] block mb-1">
-                        What's Included:
-                      </span>
-                      {benefits.length > 0 ? (
-                        benefits.map((b, bIdx) => (
-                          <div key={bIdx} className="flex items-start gap-2.5 text-xs sm:text-sm text-[var(--color-text-strong)]">
-                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
-                              <Check className="w-3.5 h-3.5" />
-                            </div>
-                            <span>{b}</span>
+                    <div className="space-y-2.5 pt-4 border-t border-[var(--color-border-default)] mb-8">
+                      {featureItems.length > 0 ? (
+                        featureItems.map((item, bIdx) => (
+                          <div
+                            key={bIdx}
+                            className={`flex items-start gap-2.5 text-xs sm:text-sm ${
+                              item.included ? "text-[var(--color-text-strong)]" : "text-[var(--color-text-muted)]"
+                            }`}
+                          >
+                            {item.included ? (
+                              <div className="w-5 h-5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                                <Check className="w-3.5 h-3.5" />
+                              </div>
+                            ) : (
+                              <div className="w-5 h-5 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0 mt-0.5">
+                                <X className="w-3.5 h-3.5" />
+                              </div>
+                            )}
+                            <span className={item.included ? "" : "line-through opacity-75"}>{item.label}</span>
                           </div>
                         ))
                       ) : (

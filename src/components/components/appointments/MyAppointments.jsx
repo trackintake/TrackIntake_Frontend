@@ -281,7 +281,7 @@ const AppointmentCard = ({ a, onCancel, onFeedback, onViewDetails, idx }) => {
                 Fee
               </p>
               <p className="text-xs font-black text-[#F26722]">
-                ₹{a.fee_amount || a.price || (isVirtual ? a.online_price : a.offline_price) || (a.slot?.price) || 0}
+                ₹{a.fee_amount !== undefined && a.fee_amount !== null ? a.fee_amount : (a.price ?? (isVirtual ? a.online_price : a.offline_price) ?? a.slot?.price ?? 0)}
               </p>
             </div>
 
@@ -289,7 +289,11 @@ const AppointmentCard = ({ a, onCancel, onFeedback, onViewDetails, idx }) => {
               <p className="text-[10px] font-black uppercase tracking-widest text-neutral-600 mb-1">
                 Payment
               </p>
-              {!isVirtual && a.offline_payment_required === false ? (
+              {Number(a.fee_amount || 0) === 0 && a.payment_status === "PAID" ? (
+                <span className="inline-flex items-center text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                  Included in Plan
+                </span>
+              ) : !isVirtual && a.offline_payment_required === false ? (
                 <span className="inline-flex items-center text-[10px] font-black text-black bg-neutral-100 border border-neutral-300 px-2 py-0.5 rounded-lg">
                   {a.payment_status === "PAID" ? "Paid at Clinic" : "Pay at Clinic"}
                 </span>

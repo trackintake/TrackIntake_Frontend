@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState, useCallback } from "react";
 import { getPlans, createOrder, activateFreePlan, verifyPayment, getMySubscription, getBillingHistory, extractApiError } from "../../api/subscriptionService";
-import { getPlanBenefits } from "../../api/planBenefits";
+import { getPlanFeatureMatrix } from "../../api/planBenefits";
 import FreePlanConfirmModal from "../../components/subscription/FreePlanConfirmModal";
 import { useSubscription } from "../../hook/useSubscription";
 import { toast } from "react-toastify";
@@ -21,6 +21,7 @@ import {
   Receipt,
   Check,
   X,
+  XCircle,
   Stethoscope,
   Bot,
   MessageSquare,
@@ -277,51 +278,41 @@ const PlansPage = () => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-gray-700 text-xs">
-                    <div>
-                      <span className="text-gray-400 block">In-House Consults</span>
-                      {!currentSub?.plan?.appointment_allowed ? (
-                        <strong className="text-gray-300 text-sm block">Not included</strong>
-                      ) : currentSub?.plan?.inhouse_consults === 0 ? (
-                        <>
-                          <strong className="text-emerald-400 text-sm block">Unlimited</strong>
-                          <span className="text-[10px] text-gray-400">Included in plan</span>
-                        </>
-                      ) : (
-                        <>
-                          <strong className="text-white text-sm block">
-                            {currentSub?.remaining_inhouse ?? 0} remaining
-                          </strong>
-                          <span className="text-[10px] text-gray-400">
-                            {(currentSub?.remaining_inhouse ?? 0) === 0
-                              ? `Quota used (₹${currentSub?.plan?.inhouse_consultation_fee ?? 200}/visit)`
-                              : `of ${currentSub.plan.inhouse_consults} included`}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-gray-400 block">Expert Consults</span>
-                      {!currentSub?.plan?.appointment_allowed ? (
-                        <strong className="text-gray-300 text-sm block">Not included</strong>
-                      ) : currentSub?.plan?.expert_consults === 0 ? (
-                        <>
-                          <strong className="text-emerald-400 text-sm block">Unlimited</strong>
-                          <span className="text-[10px] text-gray-400">Included in plan</span>
-                        </>
-                      ) : (
-                        <>
-                          <strong className="text-white text-sm block">
-                            {currentSub?.remaining_expert ?? 0} remaining
-                          </strong>
-                          <span className="text-[10px] text-gray-400">
-                            {(currentSub?.remaining_expert ?? 0) === 0
-                              ? `Quota used (₹${currentSub?.plan?.expert_consultation_fee ?? 500}/visit)`
-                              : `of ${currentSub.plan.expert_consults} included`}
-                          </span>
-                        </>
-                      )}
-                    </div>
+                  <div className="pt-2.5 border-t border-gray-700 text-xs">
+                    {(() => {
+                      const planConsults = Math.max(
+                        currentSub?.plan?.inhouse_consults || 0,
+                        currentSub?.plan?.expert_consults || 0
+                      );
+                      const remainingConsults = Math.max(
+                        currentSub?.remaining_inhouse ?? 0,
+                        currentSub?.remaining_expert ?? 0
+                      );
+                      return (
+                        <div>
+                          <span className="text-gray-400 block">Free Consultations with Nutritionist</span>
+                          {!currentSub?.plan?.appointment_allowed ? (
+                            <strong className="text-gray-300 text-sm block">Not included</strong>
+                          ) : planConsults === 0 ? (
+                            <>
+                              <strong className="text-emerald-400 text-sm block">Unlimited</strong>
+                              <span className="text-[10px] text-gray-400">Included in plan</span>
+                            </>
+                          ) : (
+                            <>
+                              <strong className="text-white text-sm block">
+                                {remainingConsults} remaining
+                              </strong>
+                              <span className="text-[10px] text-gray-400">
+                                {remainingConsults === 0
+                                  ? "Quota used (pay per visit)"
+                                  : `of ${planConsults} included`}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
@@ -377,7 +368,7 @@ const PlansPage = () => {
               {plans.map((plan) => {
                 const isCurrentPlan = currentSub?.plan?.id === plan.id && hasActivePlan;
                 const isFeatured = plan.name?.toLowerCase().includes("go") || plan.name?.toLowerCase().includes("premium");
-                const benefits = getPlanBenefits(plan);
+                const featureMatrix = getPlanFeatureMatrix(plan);
 
                 return (
                   <div
@@ -406,27 +397,46 @@ const PlansPage = () => {
                     <div className="p-6 sm:p-8 space-y-6">
                       {/* Title & Price */}
                       <div>
-                        <span className="text-xs font-semibold uppercase tracking-wider text-orange-600">
-                          {plan.duration_days ? `${plan.duration_days} Days Plan` : "Patient Tier"}
-                        </span>
-                        <h3 className="text-2xl font-bold text-gray-900 mt-1">{plan.name}</h3>
+                        <h3 className="text-2xl font-bold text-gray-900">{plan.name}</h3>
                         
-                        <div className="mt-4 flex items-baseline gap-1">
-                          <span className="text-4xl font-extrabold text-gray-900">₹{plan.price}</span>
+                        <div className="mt-3 flex items-baseline gap-1.5">
+                          <span className="text-4xl font-extrabold text-gray-900">
+                            {plan.price === 0 ? "Free" : `₹${plan.price}`}
+                          </span>
                           <span className="text-sm font-medium text-gray-500">
-                            {plan.duration_days ? `/${plan.duration_days} days` : ""}
+                            {plan.price === 0
+                              ? ""
+                              : plan.duration_days === 30
+                              ? "/ month"
+                              : plan.duration_days === 90
+                              ? "/ 3 months"
+                              : plan.duration_days === 180
+                              ? "/ 6 months"
+                              : plan.duration_days === 365
+                              ? "/ year"
+                              : plan.duration_days
+                              ? `/ ${plan.duration_days} days`
+                              : ""}
                           </span>
                         </div>
                       </div>
 
-                      {/* Benefits Checklist */}
-                      <div className="border-t border-gray-100 pt-6 space-y-3">
-                        <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Features & Inclusions</p>
+                      {/* Feature Checklist (Check / Cross) */}
+                      <div className="border-t border-gray-100 pt-5">
                         <ul className="space-y-2.5 text-sm">
-                          {benefits.map((benefit, index) => (
-                            <li key={index} className="flex items-center gap-2.5 text-gray-700">
-                              <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                              <span>{benefit}</span>
+                          {featureMatrix.map((item, index) => (
+                            <li
+                              key={index}
+                              className={`flex items-center gap-2.5 ${
+                                item.included ? "text-gray-800 font-medium" : "text-gray-400"
+                              }`}
+                            >
+                              {item.included ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                              ) : (
+                                <XCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+                              )}
+                              <span className={item.included ? "" : "line-through"}>{item.label}</span>
                             </li>
                           ))}
                         </ul>

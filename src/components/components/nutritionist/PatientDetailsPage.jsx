@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import Select from "react-select";
 import { useParams, Link, useNavigate } from "react-router-dom";
+import SubscriptionGuard from "../../subscription/SubscriptionGuard";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -4006,17 +4007,15 @@ const PatientDetailsPage = () => {
                         <div
                           className="w-full sm:w-auto"
                           title={
-                            dietAccess && !dietAccess.allowed
-                              ? dietAccess.reason || "Patient does not have an active subscription for AI diet generation."
-                              : hasPendingPlan
-                                ? "Cannot generate while a plan is pending review or generating."
-                                : "Generate a new AI diet plan"
+                            hasPendingPlan
+                              ? "Cannot generate while a plan is pending review or generating."
+                              : "Generate a new personalized diet plan"
                           }
                         >
                           <button
                             onClick={handleOpenGenerateModal}
-                            disabled={(dietAccess && !dietAccess.allowed) || hasPendingPlan || isGenerating}
-                            className={`flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg font-semibold text-sm transition-all w-full sm:w-44 ${(dietAccess && !dietAccess.allowed) || hasPendingPlan || isGenerating
+                            disabled={hasPendingPlan || isGenerating}
+                            className={`flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg font-semibold text-sm transition-all w-full sm:w-44 ${hasPendingPlan || isGenerating
                                 ? "bg-[var(--color-bg-interactive-subtle)] opacity-60 cursor-not-allowed text-[var(--color-text-muted)]"
                                 : "bg-[var(--color-primary)] text-[var(--color-text-on-primary)] hover:bg-[var(--color-primary-hover)] hover:shadow-lg hover:-translate-y-0.5 cursor-pointer"
                               }`}
@@ -4034,30 +4033,7 @@ const PatientDetailsPage = () => {
                       </div>
                     </div>
 
-                    {/* --- Subscription Blocker Reason OR Profile/Lab Recommendation Banner --- */}
-                    {dietAccess && !dietAccess.allowed ? (
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        className="relative flex items-center gap-5 p-5 overflow-hidden rounded-xl border-2 border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40 shadow-sm"
-                      >
-                        <div className="relative z-10 flex-shrink-0 p-3 bg-white dark:bg-slate-900 rounded-full shadow-sm">
-                          <AlertTriangle className="h-7 w-7 text-amber-600" />
-                        </div>
-                        <div className="relative z-10 flex-grow">
-                          <h3 className="text-base sm:text-lg font-extrabold text-amber-950 dark:text-amber-100">
-                            AI Diet Generation Blocked — Subscription Required
-                          </h3>
-                          <p className="mt-1 text-sm font-semibold text-amber-900 dark:text-amber-200">
-                            Reason: {dietAccess.reason || "Patient does not have an active subscription plan with AI Diet access."}
-                          </p>
-                          <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
-                            Ask the patient to activate or upgrade their subscription plan from their Plans page to unlock AI diet generation.
-                          </p>
-                        </div>
-                      </motion.div>
-                    ) : (
-                      <>
+                    {/* --- Profile/Lab Recommendation Banner (never blocked by patient plan) --- */}
                         {/* Helpful suggestion (unlocked) when profile is incomplete or lab reports are missing */}
                         {(!isProfileComplete || !hasLabReports) && (
                           <motion.div
@@ -4217,8 +4193,6 @@ const PatientDetailsPage = () => {
                             </div>
                           </motion.div>
                         )}
-                      </>
-                    )}
 
                     {/* Interactive Modal for Adding / Editing Suggestion */}
                     <AnimatePresence>

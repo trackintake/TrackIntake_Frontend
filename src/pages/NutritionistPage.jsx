@@ -12,8 +12,6 @@ import NutritionistDashboard from "../components/components/nutritionist/Nutriti
 import QuickTools from "../components/components/nutritionist/QuickTools";
 import FloatingQuickToolbox from "../components/components/nutritionist/FloatingQuickToolbox";
 
-import SubscriptionGuard from "../components/subscription/SubscriptionGuard";
-
 // Lazy-load heavy sub-routes to split JS bundles (PatientDetails, Subscription, Chat, Profile, Availability)
 const PatientDetailsPage = lazy(() => import("../components/components/nutritionist/PatientDetailsPage"));
 const Chat = lazy(() => import("../components/components/nutritionist/Chat"));
@@ -141,30 +139,14 @@ const NutritionistPage = () => {
             <Route
               path="*"
               element={
-                <SubscriptionGuard role="nutritionist">
-                  <Routes>
-                    <Route index element={<NutritionistDashboard />} />
-                    <Route path="patient/:id" element={<PatientDetailsPage />} />
-                    <Route
-                      path="chat"
-                      element={
-                        <SubscriptionGuard role="nutritionist" feature="nutri_chat_allowed" featureName="Direct Patient Messaging">
-                          <Chat />
-                        </SubscriptionGuard>
-                      }
-                    />
-                    <Route path="search" element={<NutritionSearchLayout />} />
-                    <Route
-                      path="availability"
-                      element={
-                        <SubscriptionGuard role="nutritionist" feature="nutri_online_appointment_allowed" featureName="Appointment Scheduling">
-                          <AddAvailability />
-                        </SubscriptionGuard>
-                      }
-                    />
-                    <Route path="payouts" element={<NutritionistPayouts />} />
-                  </Routes>
-                </SubscriptionGuard>
+                <Routes>
+                  <Route index element={<NutritionistDashboard />} />
+                  <Route path="patient/:id" element={<PatientDetailsPage />} />
+                  <Route path="chat" element={<Chat />} />
+                  <Route path="search" element={<NutritionSearchLayout />} />
+                  <Route path="availability" element={<AddAvailability />} />
+                  <Route path="payouts" element={<NutritionistPayouts />} />
+                </Routes>
               }
             />
           </Routes>
