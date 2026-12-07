@@ -520,7 +520,7 @@ const NutritionistPayouts = () => {
                           )}
                         </td>
                         <td className="py-3.5 px-4 font-black text-slate-900 text-sm">
-                          ₹{item.payout_amount || item.fee_amount || 0}
+                          ₹{item.payout_amount ?? 0}
                         </td>
                         <td className="py-3.5 px-4">
                           {isPending ? (
@@ -530,6 +530,10 @@ const NutritionistPayouts = () => {
                           ) : isPaid ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-900 border border-slate-300">
                               <CheckCircle2 size={11} /> Paid Out
+                            </span>
+                          ) : item.payout_status === "NOT_APPLICABLE" ? (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                              {Number(item.fee_amount || 0) === 0 ? "Included in Plan (No Payout)" : "Not Applicable"}
                             </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700">
@@ -549,8 +553,10 @@ const NutritionistPayouts = () => {
                                 </p>
                               )}
                             </div>
-                          ) : (
+                          ) : isPending ? (
                             <span className="italic text-slate-400">Awaiting Admin Settlement</span>
+                          ) : (
+                            <span className="text-slate-400">No Payout Due</span>
                           )}
                         </td>
                       </tr>

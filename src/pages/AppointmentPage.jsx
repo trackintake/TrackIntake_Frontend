@@ -5,8 +5,10 @@ import { useSearchParams } from "react-router-dom";
 import BookAppointment from "../components/components/appointments/BookAppointment";
 import MyAppointments from "../components/components/appointments/MyAppointments";
 import { getMyAppointments } from "../api/appointmentApi";
+import { useSubscription } from "../hook/useSubscription";
 
 const AppointmentPage = () => {
+  const { subscription } = useSubscription();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabFromUrl = searchParams.get("tab") || "book";
   const [activeTab, setActiveTab] = useState(tabFromUrl); // "book" | "my-appointments"
@@ -37,9 +39,23 @@ const AppointmentPage = () => {
 
   const handleAppointmentBooked = () => {
     setRefresh((prev) => !prev);
+    window.dispatchEvent(new Event("subscription_updated"));
     // Auto transition to "My Appointments" upon successful booking
     handleTabChange("my-appointments");
   };
+
+  const hasAppointmentAccess = Boolean(
+    subscription?.has_plan && subscription?.is_active && subscription?.plan?.appointment_allowed
+  );
+  const planConsults = Math.max(
+    subscription?.plan?.inhouse_consults || 0,
+    subscription?.plan?.expert_consults || 0
+  );
+  const remainingConsults = Math.max(
+    subscription?.remaining_inhouse ?? 0,
+    subscription?.remaining_expert ?? 0
+  );
+  const hasFreeConsultAvailable = hasAppointmentAccess && (planConsults === 0 || remainingConsults > 0);
 
   return (
     <div className="w-full min-h-screen bg-[var(--color-bg-app)] py-6 px-4 sm:px-6 lg:px-8 space-y-6">
@@ -62,6 +78,18 @@ const AppointmentPage = () => {
               <p className="text-xs sm:text-sm text-[var(--color-text-muted)] mt-0.5">
                 Book 1-on-1 virtual Zoom video or in-clinic consultations with clinical nutritionists.
               </p>
+              {hasFreeConsultAvailable && (
+                <div className="mt-2.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                  <Sparkles size={14} className="text-emerald-600" />
+                  <span>
+                    {planConsults === 0
+                      ? "Unlimited Free Consultations with Nutritionist Included"
+                      : remainingConsults === 1
+                      ? "1 Free Consultation with Nutritionist Remaining"
+                      : `${remainingConsults} Free Consultations with Nutritionist Remaining`}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Segmented Tab Navigation Switcher */}

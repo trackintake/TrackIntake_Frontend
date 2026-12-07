@@ -94,24 +94,94 @@ function Dashboard() {
                 />
                 <Route path="user-profile" element={<UserProfileForm />} />
                 <Route path="tools" element={<Tools />} />
-                <Route path="tools/bmi" element={<BmiCalculator />} />
-                <Route path="tools/fat-calculator" element={<FatCalculator />} />
-                <Route path="fat-result" element={<FatResult />} />
-                <Route path="tools/meal-log" element={<MealLogger />} />
-                <Route path="tools/nutrition-search" element={<NutritionSearch />} />
-                <Route path="tools/weight-tracker" element={<WeightTracker />} />
-                <Route path="tools/water-tracker" element={<WaterTracker />} />
+                <Route
+                  path="tools/bmi"
+                  element={
+                    <SubscriptionGuard role="user" feature="BMI_Calculator_allowed" featureName="BMI Calculator">
+                      <BmiCalculator />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="tools/fat-calculator"
+                  element={
+                    <SubscriptionGuard role="user" feature="Fat_Calculator_allowed" featureName="Body Fat Calculator">
+                      <FatCalculator />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="fat-result"
+                  element={
+                    <SubscriptionGuard role="user" feature="Fat_Calculator_allowed" featureName="Body Fat Calculator">
+                      <FatResult />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="tools/meal-log"
+                  element={
+                    <SubscriptionGuard role="user" feature="meal_log_allowed" featureName="Meal Logging">
+                      <MealLogger />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="tools/nutrition-search"
+                  element={
+                    <SubscriptionGuard role="user" feature="nutrition_search_allowed" featureName="Nutrition Search">
+                      <NutritionSearch />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="tools/weight-tracker"
+                  element={
+                    <SubscriptionGuard role="user" feature="weight_tracker_allowed" featureName="Weight Tracker">
+                      <WeightTracker />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="tools/water-tracker"
+                  element={
+                    <SubscriptionGuard role="user" feature="water_intake_allowed" featureName="Water Intake Tracker">
+                      <WaterTracker />
+                    </SubscriptionGuard>
+                  }
+                />
                 <Route path="tools/custom-reminder" element={<Navigate to="/dashboard/tools" replace />} />
                 <Route path="health-section" element={<HealthSection />} />
                 <Route path="health-dashboard" element={<HealthDashboard />} />
                 <Route path="lab-reports" element={<LabReports />} />
                 <Route path="add-report" element={<AddReport />} />
-                <Route path="meals" element={<Meals />} />
+                <Route
+                  path="meals"
+                  element={
+                    <SubscriptionGuard role="user" feature="ai_diet_allowed" featureName="Personalized Diet Plans">
+                      <Meals />
+                    </SubscriptionGuard>
+                  }
+                />
                 <Route path="reports" element={<Reports />} />
                 <Route path="diabetes" element={<HealthDashboard />} />
                 <Route path="blogs-section" element={<BlogsPage />} />
-                <Route path="messages" element={<PatientChat />} />
-                <Route path="appointments" element={<AppointmentPage />} />
+                <Route
+                  path="messages"
+                  element={
+                    <SubscriptionGuard role="user" feature="chat_allowed" featureName="Chat with Nutritionist">
+                      <PatientChat />
+                    </SubscriptionGuard>
+                  }
+                />
+                <Route
+                  path="appointments"
+                  element={
+                    <SubscriptionGuard role="user" feature="appointment_allowed" featureName="Practitioner Appointments">
+                      <AppointmentPage />
+                    </SubscriptionGuard>
+                  }
+                />
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Routes>
             </SubscriptionGuard>

@@ -9,6 +9,7 @@ import {
   bulkUploadPatients,
 } from "../../../api/nutritionistApi";
 import { useNavigate } from "react-router-dom";
+import SubscriptionGuard from "../../subscription/SubscriptionGuard";
 import {
   Search,
   UserPlus,
