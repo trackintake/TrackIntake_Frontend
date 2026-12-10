@@ -38,7 +38,7 @@ import {
   X,
   ArrowRight,
 } from "lucide-react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -76,6 +76,7 @@ const PulsingDotsLoader = ({ text = "Loading Profile Details..." }) => (
 
 const NutritionistProfile = () => {
   const { user: authUser } = useAuth();
+  const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [changingPassword, setChangingPassword] = useState(false);
 
@@ -104,6 +105,7 @@ const NutritionistProfile = () => {
     gender: "",
     date_of_birth: "",
     city: "",
+    state: "",
     country: "",
   });
 
@@ -157,6 +159,7 @@ const NutritionistProfile = () => {
           gender: contact.gender || "",
           date_of_birth: contact.date_of_birth || "",
           city: contact.city || "",
+          state: contact.state || "",
           country: contact.country || "",
         });
 
@@ -206,6 +209,21 @@ const NutritionistProfile = () => {
     fetchProfile();
   }, [authUser]);
 
+  // Support deep-linking from Setup Checklist (?edit=pricing or #pricing-section)
+  useEffect(() => {
+    if (loading || !profileData) return;
+    const editParam = searchParams.get("edit");
+    if (editParam === "pricing" || window.location.hash === "#pricing-section") {
+      if (editParam === "pricing") {
+        setIsEditingAppointment(true);
+      }
+      setTimeout(() => {
+        const el = document.getElementById("pricing-section");
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
+    }
+  }, [loading, profileData, searchParams]);
+
   // Handle Basic Info Save
   const handleBasicSubmit = async (e) => {
     e.preventDefault();
@@ -217,11 +235,13 @@ const NutritionistProfile = () => {
         gender: basicForm.gender,
         date_of_birth: basicForm.date_of_birth || null,
         city: basicForm.city,
+        state: basicForm.state,
         country: basicForm.country,
       });
       toast.success(res.data?.message || "Basic information updated successfully!");
       setIsEditingBasic(false);
       fetchProfile();
+      window.dispatchEvent(new Event("nutri_profile_updated"));
     } catch (err) {
       console.error("Failed to update basic info:", err);
       const errData = err.response?.data;
@@ -317,6 +337,7 @@ const NutritionistProfile = () => {
       toast.success(res.data?.message || "Appointment settings updated!");
       setIsEditingAppointment(false);
       fetchProfile();
+      window.dispatchEvent(new Event("nutri_profile_updated"));
     } catch (err) {
       console.error("Failed to update appointment settings:", err);
       const errData = err.response?.data;
@@ -480,13 +501,13 @@ const NutritionistProfile = () => {
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-500/15 via-orange-500/15 to-amber-500/15 border-2 border-amber-500/40 text-center shadow-xs space-y-2"
+          className="p-4 sm:p-5 rounded-3xl bg-[var(--color-bg-surface)] border-2 border-amber-400 text-center shadow-xs space-y-2"
         >
-          <div className="flex items-center justify-center gap-2 text-amber-900 dark:text-amber-100 font-black text-sm sm:text-base">
+          <div className="flex items-center justify-center gap-2 text-[var(--color-text-strong)] font-black text-sm sm:text-base">
             <Sparkles className="w-5 h-5 text-amber-500 shrink-0" />
             <span>Buy subscription and admin will approve your account</span>
           </div>
-          <p className="text-xs text-amber-800 dark:text-amber-200 max-w-xl mx-auto leading-relaxed">
+          <p className="text-xs text-[var(--color-text-default)] max-w-xl mx-auto leading-relaxed">
             You can view and edit your profile details below. To begin consulting patients, please purchase a practitioner plan so admin can review and approve your account.
           </p>
           <div className="pt-1">
@@ -574,6 +595,15 @@ const NutritionistProfile = () => {
                   <Calendar size={14} className="text-[var(--color-primary)]" />
                   Practicing since {memberSince}
                 </span>
+                {(contactDetails.city || contactDetails.state) && (
+                  <>
+                    <span className="hidden sm:inline opacity-30">•</span>
+                    <span className="flex items-center gap-1.5">
+                      <MapPin size={14} className="text-[var(--color-primary)]" />
+                      {[contactDetails.city, contactDetails.state].filter(Boolean).join(", ")}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -779,10 +809,28 @@ const NutritionistProfile = () => {
 
                 <div className="p-3.5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-                    City / Country
+                    City
                   </span>
                   <p className="text-sm font-bold text-[var(--color-text-strong)]">
-                    {[contactDetails.city, contactDetails.country].filter(Boolean).join(", ") || "Not specified"}
+                    {contactDetails.city || "Not specified"}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
+                    State
+                  </span>
+                  <p className="text-sm font-bold text-[var(--color-text-strong)]">
+                    {contactDetails.state || "Not specified"}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
+                    Country
+                  </span>
+                  <p className="text-sm font-bold text-[var(--color-text-strong)]">
+                    {contactDetails.country || "Not specified"}
                   </p>
                 </div>
               </div>
@@ -836,26 +884,39 @@ const NutritionistProfile = () => {
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-[var(--color-text-strong)]">City</label>
-                    <input
-                      type="text"
-                      value={basicForm.city}
-                      onChange={(e) => setBasicForm({ ...basicForm, city: e.target.value })}
-                      placeholder="e.g. Mumbai"
-                      className="w-full px-3 py-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] focus:ring-2 focus:ring-[var(--color-primary)]/30 outline-none"
-                    />
-                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:col-span-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-[var(--color-text-strong)]">City</label>
+                      <input
+                        type="text"
+                        value={basicForm.city}
+                        onChange={(e) => setBasicForm({ ...basicForm, city: e.target.value })}
+                        placeholder="e.g. Mumbai"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] focus:ring-2 focus:ring-[var(--color-primary)]/30 outline-none"
+                      />
+                    </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-[var(--color-text-strong)]">Country</label>
-                    <input
-                      type="text"
-                      value={basicForm.country}
-                      onChange={(e) => setBasicForm({ ...basicForm, country: e.target.value })}
-                      placeholder="e.g. India"
-                      className="w-full px-3 py-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] focus:ring-2 focus:ring-[var(--color-primary)]/30 outline-none"
-                    />
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-[var(--color-text-strong)]">State</label>
+                      <input
+                        type="text"
+                        value={basicForm.state}
+                        onChange={(e) => setBasicForm({ ...basicForm, state: e.target.value })}
+                        placeholder="e.g. Maharashtra"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] focus:ring-2 focus:ring-[var(--color-primary)]/30 outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-[var(--color-text-strong)]">Country</label>
+                      <input
+                        type="text"
+                        value={basicForm.country}
+                        onChange={(e) => setBasicForm({ ...basicForm, country: e.target.value })}
+                        placeholder="e.g. India"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] focus:ring-2 focus:ring-[var(--color-primary)]/30 outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1199,6 +1260,7 @@ const NutritionistProfile = () => {
 
           {/* ── CARD 4: Appointment & Pricing Controls (Step 4) ── */}
           <motion.div
+            id="pricing-section"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.32, duration: 0.25 }}
@@ -1236,6 +1298,32 @@ const NutritionistProfile = () => {
                 </button>
               </div>
             </div>
+
+            {/* Action Reminder when Expert fees are still ₹0 */}
+            {nutriProfile.nutritionist_type === "expert" &&
+              !nutriProfile.expert_fixed_pricing_enabled &&
+              Number(nutriProfile.online_price || 0) === 0 &&
+              Number(nutriProfile.offline_price || 0) === 0 &&
+              !isEditingAppointment && (
+                <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-300 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-start gap-2.5 text-xs text-amber-950">
+                    <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-extrabold block">Setup Needed: Configure Your Session Rates &amp; Consultation Modes</span>
+                      <span className="text-amber-900/80">
+                        Your consultation pricing is currently ₹0. Click <strong>Edit Pricing</strong> to set your Online/In-Clinic fees, clinic address, and pay-at-clinic preference.
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingAppointment(true)}
+                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer shrink-0"
+                  >
+                    Set Pricing Now
+                  </button>
+                </div>
+              )}
 
             {/* Read-Only Display Mode */}
             {!isEditingAppointment ? (

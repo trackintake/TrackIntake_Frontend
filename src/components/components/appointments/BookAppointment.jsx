@@ -1060,6 +1060,7 @@ const BookingForm = ({
                   </div>
                   <p className="text-xs text-neutral-600 font-semibold truncate mt-0.5">
                     {nutritionistInfo?.professional_title || "Clinical Nutritionist"} {nutritionistInfo?.qualification ? `• ${nutritionistInfo.qualification}` : ""}
+                    {(nutritionistInfo?.city || nutritionistInfo?.state) ? ` • ${[nutritionistInfo.city, nutritionistInfo.state].filter(Boolean).join(", ")}` : ""}
                   </p>
                   <p className="text-[11px] text-black font-semibold mt-1 flex items-center gap-1">
                     <CheckCircle2 size={12} className="text-[#F26722]" /> Rate: <span className="font-black text-[#F26722]">₹{appointmentType === "IN_PERSON" ? (nutritionistInfo?.offline_price ?? 0) : (nutritionistInfo?.online_price ?? 0)}</span> • Dedicated platform care
@@ -1129,6 +1130,7 @@ const BookingForm = ({
                       </div>
                       <p className="text-xs text-neutral-600 font-semibold truncate mt-0.5">
                         {selectedExpert.professional_title || "Clinical Specialist"} {selectedExpert.qualification ? `• ${selectedExpert.qualification}` : ""}
+                        {(selectedExpert.city || selectedExpert.state) ? ` • ${[selectedExpert.city, selectedExpert.state].filter(Boolean).join(", ")}` : ""}
                       </p>
                       {selectedExpert.specializations?.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1.5">
@@ -1349,6 +1351,7 @@ const ExpertProfileModal = ({ nutritionist, onClose, onSelect }) => {
   const specs = nutritionist.specializations || [];
   const langs = nutritionist.languages_spoken || [];
   const loc = nutritionist.offline_location || "";
+  const cityState = [nutritionist.city, nutritionist.state].filter(Boolean).join(", ");
   const photo = nutritionist.profile_photo;
 
   return (
@@ -1385,7 +1388,9 @@ const ExpertProfileModal = ({ nutritionist, onClose, onSelect }) => {
                 </span>
               </div>
               <h3 className="text-lg font-black font-[var(--font-primary)] text-white">{name}</h3>
-              <p className="text-xs text-white/90 font-medium">{title} {qual ? `• ${qual}` : ""}</p>
+              <p className="text-xs text-white/90 font-medium">
+                {title} {qual ? `• ${qual}` : ""} {cityState ? `• ${cityState}` : ""}
+              </p>
             </div>
           </div>
         </div>
@@ -1446,13 +1451,24 @@ const ExpertProfileModal = ({ nutritionist, onClose, onSelect }) => {
             </div>
           )}
 
-          {/* Clinic Address */}
-          {loc && (
-            <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 text-black text-xs">
-              <span className="font-bold block mb-0.5 flex items-center gap-1 text-black">
-                <MapPin size={12} className="text-[#F26722]" /> Clinic Address:
-              </span>
-              <span>{loc}</span>
+          {/* Location & Clinic Address */}
+          {(cityState || loc) && (
+            <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 text-black text-xs space-y-1">
+              {cityState && (
+                <div>
+                  <span className="font-bold flex items-center gap-1 text-black">
+                    <MapPin size={12} className="text-[#F26722]" /> Practice City &amp; State: <span className="font-semibold">{cityState}</span>
+                  </span>
+                </div>
+              )}
+              {loc && (
+                <div>
+                  <span className="font-bold block mb-0.5 flex items-center gap-1 text-black">
+                    <MapPin size={12} className="text-[#F26722]" /> Clinic Address:
+                  </span>
+                  <span>{loc}</span>
+                </div>
+              )}
             </div>
           )}
         </div>

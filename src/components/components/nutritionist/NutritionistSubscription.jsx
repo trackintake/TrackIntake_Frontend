@@ -405,13 +405,13 @@ const NutritionistSubscription = () => {
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-500/15 via-orange-500/15 to-amber-500/15 border-2 border-amber-500/40 text-center shadow-xs space-y-1"
+          className="p-4 sm:p-5 rounded-3xl bg-[var(--color-bg-surface)] border-2 border-amber-400 text-center shadow-xs space-y-1"
         >
-          <div className="flex items-center justify-center gap-2 text-amber-900 dark:text-amber-100 font-black text-sm sm:text-base">
+          <div className="flex items-center justify-center gap-2 text-[var(--color-text-strong)] font-black text-sm sm:text-base">
             <Sparkles className="w-5 h-5 text-amber-500 shrink-0" />
             <span>Buy subscription and admin will approve your account</span>
           </div>
-          <p className="text-xs text-amber-800 dark:text-amber-200 max-w-xl mx-auto leading-relaxed">
+          <p className="text-xs text-[var(--color-text-default)] max-w-xl mx-auto leading-relaxed">
             Please purchase a practitioner plan below. Once your subscription is active, admin will review your credentials and approve your account for clinical consultations.
           </p>
         </motion.div>

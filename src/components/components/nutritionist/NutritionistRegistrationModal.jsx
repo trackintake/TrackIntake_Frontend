@@ -17,18 +17,15 @@ import {
   X,
   ArrowRight,
   ArrowLeft,
-  Video,
   MapPin,
-  DollarSign,
-  ShieldCheck,
   Sparkles,
   Check,
   FileUp,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Info
 } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { sendOtp, verifyOtp, registerUser } from "../../../api/auth";
-import { getPlatformPricingConfig } from "../../../api/nutritionistApi";
 
 const SPECIALIZATION_OPTIONS = [
   "Weight Management",
@@ -67,15 +64,14 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
   const [professionalBio, setProfessionalBio] = useState("");
   const [languagesSpoken, setLanguagesSpoken] = useState("English, Hindi");
 
-  // Step 3: Specializations & Practitioner Tier
-  const [nutritionistType, setNutritionistType] = useState("inhouse"); // "inhouse" | "expert"
+  // Step 3: Specializations
   const [selectedSpecializations, setSelectedSpecializations] = useState([]);
-  const [isOnlineAvailable, setIsOnlineAvailable] = useState(true);
-  const [isOfflineAvailable, setIsOfflineAvailable] = useState(false);
+
+  // Step 4: City, State & Office / Clinic Location
+  const [city, setCity] = useState("");
+  const [stateName, setStateName] = useState("");
   const [offlineLocation, setOfflineLocation] = useState("");
-  const [onlinePrice, setOnlinePrice] = useState("");
-  const [offlinePrice, setOfflinePrice] = useState("");
-  const [offlinePaymentRequired, setOfflinePaymentRequired] = useState(true);
+  const [officeNotAvailable, setOfficeNotAvailable] = useState(false);
 
   // Step 4: Documents & OTP (All Documents Optional)
   const [qualificationCert, setQualificationCert] = useState(null);
@@ -96,28 +92,6 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
   const [fieldErrors, setFieldErrors] = useState({});
 
   const [serverError, setServerError] = useState("");
-  const [pricingConfig, setPricingConfig] = useState({
-    inhouse_online_price: 499,
-    inhouse_offline_price: 499,
-    expert_fixed_pricing_enabled: false,
-    expert_online_price: 999,
-    expert_offline_price: 999,
-  });
-
-  useEffect(() => {
-    if (!isOpen) return;
-    let active = true;
-    getPlatformPricingConfig()
-      .then((res) => {
-        if (active && res?.data) {
-          setPricingConfig(res.data);
-        }
-      })
-      .catch(() => {
-        // Fallback to defaults silently if network fails
-      });
-    return () => { active = false; };
-  }, [isOpen]);
 
   // Whenever email changes, immediately invalidate any stale OTP or token
   const handleEmailChange = (val) => {
@@ -212,30 +186,14 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
         errors.specializations = "Please select at least 1 area of clinical specialization.";
       }
     } else if (s === 4) {
-      if (!isOnlineAvailable && !isOfflineAvailable) {
-        errors.appointmentMode = "Please enable at least one consultation mode (Online or Offline).";
+      if (!city.trim()) {
+        errors.city = "Please enter your city.";
       }
-
-      if (nutritionistType === "expert" && !pricingConfig.expert_fixed_pricing_enabled) {
-        if (isOnlineAvailable) {
-          if (onlinePrice === "" || isNaN(parseFloat(onlinePrice)) || parseFloat(onlinePrice) < 0) {
-            errors.onlinePrice = "Please enter a valid online consultation fee (₹0 or more).";
-          }
-        }
-
-        if (isOfflineAvailable) {
-          if (offlinePrice === "" || isNaN(parseFloat(offlinePrice)) || parseFloat(offlinePrice) < 0) {
-            errors.offlinePrice = "Please enter a valid offline consultation fee (₹0 or more).";
-          }
-        }
+      if (!stateName.trim()) {
+        errors.state = "Please enter your state.";
       }
-
-      if (isOfflineAvailable) {
-        if (!offlineLocation.trim()) {
-          errors.offlineLocation = "Please enter the physical clinic/practice address for offline appointments.";
-        } else if (offlineLocation.trim().length < 5) {
-          errors.offlineLocation = "Please enter a detailed clinic address (at least 5 characters).";
-        }
+      if (!officeNotAvailable && !offlineLocation.trim()) {
+        errors.offlineLocation = "Please enter your office/clinic address or check 'Not Available'.";
       }
     }
     return errors;
@@ -417,30 +375,16 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
       formData.append("languages_spoken", JSON.stringify(langs));
       formData.append("specializations", JSON.stringify(selectedSpecializations));
 
-      // Appointment Config
-      formData.append("nutritionist_type", nutritionistType);
-      formData.append("is_online_available", isOnlineAvailable);
-      formData.append("is_offline_available", isOfflineAvailable);
-      formData.append("offline_location", offlineLocation || "");
-      const resolvedOnlinePrice =
-        nutritionistType === "inhouse"
-          ? pricingConfig.inhouse_online_price
-          : pricingConfig.expert_fixed_pricing_enabled
-          ? pricingConfig.expert_online_price
-          : onlinePrice
-          ? parseFloat(onlinePrice)
-          : 0;
-      const resolvedOfflinePrice =
-        nutritionistType === "inhouse"
-          ? pricingConfig.inhouse_offline_price
-          : pricingConfig.expert_fixed_pricing_enabled
-          ? pricingConfig.expert_offline_price
-          : offlinePrice
-          ? parseFloat(offlinePrice)
-          : 0;
-      formData.append("online_price", Number.isFinite(Number(resolvedOnlinePrice)) ? Number(resolvedOnlinePrice) : 0);
-      formData.append("offline_price", Number.isFinite(Number(resolvedOfflinePrice)) ? Number(resolvedOfflinePrice) : 0);
-      formData.append("offline_payment_required", offlinePaymentRequired);
+      // Default public practitioner registration to Expert; location & modes updated post-signup in Profile
+      formData.append("nutritionist_type", "expert");
+      formData.append("city", city.trim());
+      formData.append("state", stateName.trim());
+      formData.append("is_online_available", true);
+      formData.append("is_offline_available", false);
+      formData.append(
+        "offline_location",
+        officeNotAvailable ? "Not Available" : (offlineLocation.trim() || "Not Available")
+      );
 
       // Files
       if (qualificationCert) formData.append("qualification_certificate", qualificationCert);
@@ -496,11 +440,11 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
             } else if (key === "specializations") {
               newFieldErrors.specializations = valStr;
               targetStep = Math.min(targetStep, 3);
-            } else if (key === "online_price") {
-              newFieldErrors.onlinePrice = valStr;
+            } else if (key === "city") {
+              newFieldErrors.city = valStr;
               targetStep = Math.min(targetStep, 4);
-            } else if (key === "offline_price") {
-              newFieldErrors.offlinePrice = valStr;
+            } else if (key === "state") {
+              newFieldErrors.state = valStr;
               targetStep = Math.min(targetStep, 4);
             } else if (key === "offline_location") {
               newFieldErrors.offlineLocation = valStr;
@@ -559,7 +503,7 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
                 step === 1 ? "Basic Credentials" :
                 step === 2 ? "Professional Qualifications" :
                 step === 3 ? "Clinical Specializations" :
-                step === 4 ? "Appointment & Pricing Controls" :
+                step === 4 ? "City, State & Practice Location" :
                 "Verification Documents & Final OTP"
               }
             </p>
@@ -579,7 +523,7 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
               { num: 1, label: "Basic Info" },
               { num: 2, label: "Professional" },
               { num: 3, label: "Specializations" },
-              { num: 4, label: "Appointment & Pricing" },
+              { num: 4, label: "Location & State" },
               { num: 5, label: "Documents & OTP" },
             ].map((s) => {
               const isActive = step === s.num;
@@ -934,166 +878,20 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
             </motion.div>
           )}
 
-          {/* ──────────────── PAGE 3: PRACTITIONER TIER & CLINICAL SPECIALIZATIONS ──────────────── */}
+          {/* ──────────────── PAGE 3: CLINICAL SPECIALIZATIONS ──────────────── */}
           {step === 3 && (
             <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="space-y-6">
               <div className="pb-2 border-b border-[var(--color-border-default)] flex items-center justify-between">
                 <div>
                   <p className="text-xs sm:text-sm font-bold text-[var(--color-primary)] uppercase tracking-wider">
-                    Page 3: Practitioner Classification & Specializations
+                    Page 3: Clinical Specializations
                   </p>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                    Select your operational practitioner role and areas of clinical expertise.
+                    Select your areas of clinical dietary &amp; nutritional expertise.
                   </p>
                 </div>
                 <span className="text-rose-500 font-bold text-xs shrink-0">* Required</span>
               </div>
-
-              {/* ── Practitioner Classification Selector (In-House vs Specialist Expert) ── */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs sm:text-sm font-bold text-[var(--color-text-strong)]">
-                    Choose Your Practitioner Role <span className="text-rose-500 font-bold">*</span>
-                  </label>
-                  <span className="text-[11px] font-semibold text-[var(--color-primary)]">
-                    {nutritionistType === "expert" ? "⭐ Specialist Expert Practice" : "🏢 General / In-House Practice"}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {/* Option 1: In-House Nutritionist */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNutritionistType("inhouse");
-                      clearError("nutritionistType");
-                    }}
-                    className={`p-4 rounded-2xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer ${
-                      nutritionistType === "inhouse"
-                        ? "border-[var(--color-primary)] bg-[var(--color-primary-bg-subtle)] shadow-sm"
-                        : "border-[var(--color-border-default)] bg-[var(--color-bg-app)] hover:border-[var(--color-border-hover)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className={`p-2.5 rounded-xl ${nutritionistType === "inhouse" ? "bg-[var(--color-primary)] text-white" : "bg-[var(--color-bg-surface)] text-[var(--color-text-muted)]"}`}>
-                        <Building size={20} />
-                      </div>
-                      {nutritionistType === "inhouse" && (
-                        <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--color-primary)] text-white text-[11px] font-bold">
-                          <Check size={12} />
-                          <span>Selected Role</span>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-black text-[var(--color-text-strong)] flex items-center gap-1.5">
-                        <span>In-House Nutritionist</span>
-                      </h4>
-                      <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
-                        Core care team practitioner providing lifestyle, balanced diet, and wellness consultations. Appointments are booked seamlessly at standardized platform session rates or under covered patient care plans.
-                      </p>
-                    </div>
-                  </button>
-
-                  {/* Option 2: Specialist Expert Nutritionist */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNutritionistType("expert");
-                      clearError("nutritionistType");
-                    }}
-                    className={`p-4 rounded-2xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer ${
-                      nutritionistType === "expert"
-                        ? "border-[var(--color-primary)] bg-[var(--color-primary-bg-subtle)] shadow-sm"
-                        : "border-[var(--color-border-default)] bg-[var(--color-bg-app)] hover:border-[var(--color-border-hover)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className={`p-2.5 rounded-xl ${nutritionistType === "expert" ? "bg-[var(--color-primary)] text-white" : "bg-[var(--color-bg-surface)] text-[var(--color-text-muted)]"}`}>
-                        <Award size={20} />
-                      </div>
-                      {nutritionistType === "expert" && (
-                        <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--color-primary)] text-white text-[11px] font-bold">
-                          <Check size={12} />
-                          <span>Selected Role</span>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-black text-[var(--color-text-strong)] flex items-center gap-1.5">
-                        <span>Specialist Expert Nutritionist</span>
-                        <Sparkles size={14} className="text-amber-500 fill-amber-500" />
-                      </h4>
-                      <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
-                        Clinical specialist treating complex, chronic, or high-acuity medical conditions. Featured in the public <strong>Specialist Directory</strong> with full freedom to offer instant fixed slots or review patient health cases before quoting custom fees.
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* ── Educational Guide: What is an Expert Nutritionist? ── */}
-              {nutritionistType === "expert" && (
-                <motion.div
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="p-4 sm:p-5 rounded-2xl bg-orange-50 border-2 border-orange-200 space-y-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <Sparkles size={18} className="text-orange-600 shrink-0 mt-0.5" />
-                    <div>
-                      <h5 className="text-xs sm:text-sm font-black text-slate-900">
-                        What Defines a Specialist Expert on TrackIntake?
-                      </h5>
-                      <p className="text-[11px] sm:text-xs text-slate-700 mt-0.5 font-medium">
-                        Specialist Experts manage specialized clinical cases and receive tailored patient inquiries:
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-xs">
-                    <div className="p-3 rounded-xl bg-white border border-orange-200/80 space-y-1 shadow-xs">
-                      <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                        <CheckCircle2 size={14} className="text-orange-600 shrink-0" />
-                        <span>Advanced Clinical Credentials</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Registered Dietitian (RD), Master's/Ph.D. in Clinical Nutrition, or 3+ years of hospital or clinical practice managing patient care.
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-white border border-orange-200/80 space-y-1 shadow-xs">
-                      <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                        <CheckCircle2 size={14} className="text-orange-600 shrink-0" />
-                        <span>Chronic & Complex Disease Focus</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Dedicated focus in conditions like Diabetes, PCOS/PCOD, Renal/Kidney Health, Thyroid, Gastrointestinal/Gut disorders, or Sports Nutrition.
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-white border border-orange-200/80 space-y-1 shadow-xs">
-                      <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                        <CheckCircle2 size={14} className="text-orange-600 shrink-0" />
-                        <span>Featured Specialist Directory</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Your clinical profile is showcased in the public Specialist Directory where patients search for dedicated condition experts.
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-white border border-orange-200/80 space-y-1 shadow-xs">
-                      <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                        <CheckCircle2 size={14} className="text-orange-600 shrink-0" />
-                        <span>Instant or Case-Based Quoting</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Create instant-booking slots at your fixed rate, or offer variable slots where patients submit health notes so you can quote a tailored consultation fee.
-                      </p>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
 
               {/* Specializations Badges */}
               <div className="space-y-3 pt-1">
@@ -1135,287 +933,139 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
             </motion.div>
           )}
 
-          {/* ──────────────── PAGE 4: APPOINTMENT & PRICING CONTROLS (4 SEPARATE SECTIONS) ──────────────── */}
+          {/* ──────────────── PAGE 4: CITY, STATE & OFFICE / CLINIC LOCATION ──────────────── */}
           {step === 4 && (
             <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="space-y-6">
               <div className="pb-2 border-b border-[var(--color-border-default)] flex items-center justify-between">
                 <div>
                   <h4 className="text-sm font-black text-[var(--color-text-strong)] flex items-center gap-2">
-                    <Sparkles size={18} className="text-[var(--color-primary)]" />
-                    <span>Page 4: Appointment & Practice Availability Setup</span>
+                    <MapPin size={18} className="text-[var(--color-primary)]" />
+                    <span>Page 4: City, State &amp; Office / Clinic Address</span>
                   </h4>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                    Configure your modes, pricing rates, clinic location, and settlement policies across 4 distinct sections
+                    Share your practice city, state, and clinic/office address (or mark Not Available if you consult online only).
                   </p>
                 </div>
+                <span className="text-rose-500 font-bold text-xs shrink-0">* Required</span>
               </div>
 
-              {/* ── SECTION 1: Practice Consultation Modes ── */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[var(--color-primary)] flex items-center gap-2">
-                    <Video size={16} /> Section 1: Practice Consultation Modes
-                  </span>
-                  <span className="text-rose-500 font-bold text-xs">* Required</span>
-                </div>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Select your operational channels for patient consultation.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOnlineAvailable(true);
-                      setIsOfflineAvailable(false);
-                      clearError("appointmentMode");
+              {/* City & State Fields */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="block text-xs sm:text-sm font-bold text-[var(--color-text-strong)] flex items-center gap-1.5">
+                    <MapPin size={15} className="text-[var(--color-primary)]" />
+                    <span>City</span>
+                    <span className="text-rose-500 font-bold">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Mumbai, Pune, Bengaluru, Delhi"
+                    value={city}
+                    onChange={(e) => {
+                      setCity(e.target.value);
+                      clearError("city");
                     }}
-                    className={`p-3.5 rounded-xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer ${
-                      isOnlineAvailable && !isOfflineAvailable
-                        ? "border-[var(--color-primary)] bg-[var(--color-primary-bg-subtle)] shadow-xs"
-                        : "border-[var(--color-border-default)] bg-[var(--color-bg-surface)] hover:border-[var(--color-border-hover)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className={`p-2 rounded-lg ${isOnlineAvailable && !isOfflineAvailable ? "bg-[var(--color-primary)] text-white" : "bg-[var(--color-bg-app)] text-[var(--color-text-muted)]"}`}>
-                        <Video size={16} />
-                      </div>
-                      {isOnlineAvailable && !isOfflineAvailable && <Check size={16} className="text-[var(--color-primary)]" />}
-                    </div>
-                    <span className="text-xs sm:text-sm font-bold text-[var(--color-text-strong)]">Online Appointments</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOnlineAvailable(false);
-                      setIsOfflineAvailable(true);
-                      clearError("appointmentMode");
-                    }}
-                    className={`p-3.5 rounded-xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer ${
-                      !isOnlineAvailable && isOfflineAvailable
-                        ? "border-[var(--color-primary)] bg-[var(--color-primary-bg-subtle)] shadow-xs"
-                        : "border-[var(--color-border-default)] bg-[var(--color-bg-surface)] hover:border-[var(--color-border-hover)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className={`p-2 rounded-lg ${!isOnlineAvailable && isOfflineAvailable ? "bg-[var(--color-primary)] text-white" : "bg-[var(--color-bg-app)] text-[var(--color-text-muted)]"}`}>
-                        <MapPin size={16} />
-                      </div>
-                      {!isOnlineAvailable && isOfflineAvailable && <Check size={16} className="text-[var(--color-primary)]" />}
-                    </div>
-                    <span className="text-xs sm:text-sm font-bold text-[var(--color-text-strong)]">Offline Appointments</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOnlineAvailable(true);
-                      setIsOfflineAvailable(true);
-                      clearError("appointmentMode");
-                    }}
-                    className={`p-3.5 rounded-xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer ${
-                      isOnlineAvailable && isOfflineAvailable
-                        ? "border-[var(--color-primary)] bg-[var(--color-primary-bg-subtle)] shadow-xs"
-                        : "border-[var(--color-border-default)] bg-[var(--color-bg-surface)] hover:border-[var(--color-border-hover)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className={`p-2 rounded-lg ${isOnlineAvailable && isOfflineAvailable ? "bg-[var(--color-primary)] text-white" : "bg-[var(--color-bg-app)] text-[var(--color-text-muted)]"}`}>
-                        <Sparkles size={16} />
-                      </div>
-                      {isOnlineAvailable && isOfflineAvailable && <Check size={16} className="text-[var(--color-primary)]" />}
-                    </div>
-                    <span className="text-xs sm:text-sm font-bold text-[var(--color-text-strong)]">Yes, Both Modes</span>
-                  </button>
-                </div>
-                {fieldErrors.appointmentMode && (
-                  <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-2 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
-                    <AlertCircle size={14} className="shrink-0 text-rose-500" />
-                    <span>{fieldErrors.appointmentMode}</span>
-                  </p>
-                )}
-              </div>
-
-              {/* ── SECTION 2: Consultation Fee Structure ── */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[var(--color-primary)] flex items-center gap-2">
-                    <DollarSign size={16} /> Section 2: Consultation Fee Structure (₹)
-                  </span>
-                  {(nutritionistType === "inhouse" || pricingConfig.expert_fixed_pricing_enabled) && (
-                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 flex items-center gap-1">
-                      <ShieldCheck size={13} /> Standard Platform Rates
-                    </span>
-                  )}
-                </div>
-
-                {nutritionistType === "inhouse" ? (
-                  /* In-House Notice: Standard Platform Rates */
-                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                    <div className="flex items-center gap-2 text-emerald-800 font-bold text-xs sm:text-sm">
-                      <ShieldCheck size={18} className="text-emerald-600 shrink-0" />
-                      <span>Standardized Platform Consultation Pricing</span>
-                    </div>
-                    <p className="text-xs text-emerald-700 leading-relaxed">
-                      As an In-House Nutritionist, your consultations follow standard platform session pricing (Online: <strong>₹{pricingConfig.inhouse_online_price}</strong>, In-Clinic: <strong>₹{pricingConfig.inhouse_offline_price}</strong>) and covered patient care plans. Patients can book your available slots immediately without needing custom price quotes.
-                    </p>
-                  </div>
-                ) : pricingConfig.expert_fixed_pricing_enabled ? (
-                  /* Expert Practitioner with Platform-Enforced Fixed Slot Rates */
-                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
-                    <div className="flex items-center gap-2 text-emerald-800 font-bold text-xs sm:text-sm">
-                      <ShieldCheck size={18} className="text-emerald-600 shrink-0" />
-                      <span>Default Fixed Consultation Rates (Platform Enforced)</span>
-                    </div>
-                    <p className="text-xs text-emerald-700 leading-relaxed">
-                      Fixed Price Slots currently use standard platform-controlled rates. For <strong>Variable Case Slots</strong>, you will still review patient medical dossiers and send custom fee quotes per case.
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      {isOnlineAvailable && (
-                        <div className="p-3 rounded-xl bg-white border border-emerald-200 shadow-2xs">
-                          <span className="text-[11px] font-bold text-slate-500 block">Online Fixed Slot Rate</span>
-                          <span className="text-lg font-black text-slate-900">₹{pricingConfig.expert_online_price}</span>
-                        </div>
-                      )}
-                      {isOfflineAvailable && (
-                        <div className="p-3 rounded-xl bg-white border border-emerald-200 shadow-2xs">
-                          <span className="text-[11px] font-bold text-slate-500 block">In-Clinic Fixed Slot Rate</span>
-                          <span className="text-lg font-black text-slate-900">₹{pricingConfig.expert_offline_price}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  /* Expert Practitioner Rates */
-                  <>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      Set your standard consultation fee for instant-booking slots. (For variable case slots, you will be able to review patient medical summaries and send tailored fee quotes before booking confirmation).
-                    </p>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {isOnlineAvailable && (
-                        <div className="p-3.5 rounded-xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] space-y-2">
-                          <label className="block text-xs font-bold text-[var(--color-text-strong)] flex items-center gap-1.5">
-                            <Video size={14} className="text-[var(--color-primary)]" />
-                            <span>Online Price (₹)</span>
-                            <span className="text-rose-500 font-bold ml-0.5">*</span>
-                          </label>
-                          <div className="relative">
-                            <input
-                              type="number"
-                              min="0"
-                              placeholder="e.g. 500"
-                              value={onlinePrice}
-                              onChange={(e) => { setOnlinePrice(e.target.value); clearError("onlinePrice"); }}
-                              className={`w-full pl-9 pr-4 py-2.5 bg-[var(--color-bg-app)] border text-xs text-[var(--color-text-strong)] rounded-xl outline-none transition-all ${
-                                fieldErrors.onlinePrice ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5" : "border-[var(--color-border-default)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-bg-subtle)]"
-                              }`}
-                            />
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--color-text-muted)]">₹</span>
-                          </div>
-                          {fieldErrors.onlinePrice && (
-                            <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-1.5 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
-                              <AlertCircle size={14} className="shrink-0 text-rose-500" />
-                              <span>{fieldErrors.onlinePrice}</span>
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {isOfflineAvailable && (
-                        <div className="p-3.5 rounded-xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] space-y-2">
-                          <label className="block text-xs font-bold text-[var(--color-text-strong)] flex items-center gap-1.5">
-                            <MapPin size={14} className="text-[var(--color-primary)]" />
-                            <span>Offline Price (₹)</span>
-                            <span className="text-rose-500 font-bold ml-0.5">*</span>
-                          </label>
-                          <div className="relative">
-                            <input
-                              type="number"
-                              min="0"
-                              placeholder="e.g. 800"
-                              value={offlinePrice}
-                              onChange={(e) => { setOfflinePrice(e.target.value); clearError("offlinePrice"); }}
-                              className={`w-full pl-9 pr-4 py-2.5 bg-[var(--color-bg-app)] border text-xs text-[var(--color-text-strong)] rounded-xl outline-none transition-all ${
-                                fieldErrors.offlinePrice ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5" : "border-[var(--color-border-default)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-bg-subtle)]"
-                              }`}
-                            />
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--color-text-muted)]">₹</span>
-                          </div>
-                          {fieldErrors.offlinePrice && (
-                            <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-1.5 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
-                              <AlertCircle size={14} className="shrink-0 text-rose-500" />
-                              <span>{fieldErrors.offlinePrice}</span>
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* ── SECTION 3: Practice / Clinic Address Location ── */}
-              {isOfflineAvailable && (
-                <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-[var(--color-primary)] flex items-center gap-2">
-                      <Building size={16} /> Section 3: Practice / Clinic Location
-                    </span>
-                    <span className="text-rose-500 font-bold text-xs">* Required for Offline</span>
-                  </div>
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Provide full clinic address details where patients visit for in-person appointments.
-                  </p>
-                  <textarea
-                    rows={2}
-                    placeholder="e.g. Suite 402, Care Wellness Clinic, MG Road, Mumbai"
-                    value={offlineLocation}
-                    onChange={(e) => { setOfflineLocation(e.target.value); clearError("offlineLocation"); }}
-                    className={`w-full p-3 bg-[var(--color-bg-surface)] border text-xs text-[var(--color-text-strong)] rounded-xl outline-none transition-all ${
-                      fieldErrors.offlineLocation ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5" : "border-[var(--color-border-default)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-bg-subtle)]"
+                    className={`w-full px-4 py-3 bg-[var(--color-bg-surface)] border text-xs sm:text-sm text-[var(--color-text-strong)] rounded-xl outline-none transition-all ${
+                      fieldErrors.city
+                        ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5"
+                        : "border-[var(--color-border-default)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-bg-subtle)]"
                     }`}
                   />
-                  {fieldErrors.offlineLocation && (
-                    <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-1.5 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
+                  {fieldErrors.city && (
+                    <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-1 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
                       <AlertCircle size={14} className="shrink-0 text-rose-500" />
-                      <span>{fieldErrors.offlineLocation}</span>
+                      <span>{fieldErrors.city}</span>
                     </p>
                   )}
                 </div>
-              )}
 
-              {/* ── SECTION 4: Settlement & Pay-at-Clinic Policy ── */}
-              {isOfflineAvailable && (
-                <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-[var(--color-primary)] flex items-center gap-2">
-                      <ShieldCheck size={16} /> Section 4: Settlement & Pay-at-Clinic Policy
-                    </span>
-                    <span className="text-xs text-[var(--color-text-muted)] font-normal">(Optional Setting)</span>
-                  </div>
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Configure offline slot booking payment requirements for patients.
-                  </p>
-                  <div className="p-3.5 rounded-xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)]">
-                    <label className="inline-flex items-start gap-3 text-xs sm:text-sm text-[var(--color-text-strong)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!offlinePaymentRequired}
-                        onChange={(e) => setOfflinePaymentRequired(!e.target.checked)}
-                        className="accent-[var(--color-primary)] w-4 h-4 rounded mt-0.5 shrink-0"
-                      />
-                      <div>
-                        <span className="font-bold block">
-                          Allow offline appointment booking without immediate online payment
-                        </span>
-                        <span className="text-[11px] sm:text-xs text-[var(--color-text-muted)] block mt-0.5">
-                          Patient settles payment directly at the clinic location with cash upon arrival.
-                        </span>
-                      </div>
-                    </label>
-                  </div>
+                <div className="space-y-2">
+                  <label className="block text-xs sm:text-sm font-bold text-[var(--color-text-strong)] flex items-center gap-1.5">
+                    <MapPin size={15} className="text-[var(--color-primary)]" />
+                    <span>State</span>
+                    <span className="text-rose-500 font-bold">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Maharashtra, Karnataka, Delhi"
+                    value={stateName}
+                    onChange={(e) => {
+                      setStateName(e.target.value);
+                      clearError("state");
+                    }}
+                    className={`w-full px-4 py-3 bg-[var(--color-bg-surface)] border text-xs sm:text-sm text-[var(--color-text-strong)] rounded-xl outline-none transition-all ${
+                      fieldErrors.state
+                        ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5"
+                        : "border-[var(--color-border-default)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-bg-subtle)]"
+                    }`}
+                  />
+                  {fieldErrors.state && (
+                    <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-1 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
+                      <AlertCircle size={14} className="shrink-0 text-rose-500" />
+                      <span>{fieldErrors.state}</span>
+                    </p>
+                  )}
                 </div>
-              )}
+              </div>
+
+              {/* Office / Clinic Address Field */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-app)] border border-[var(--color-border-default)] space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <label className="text-xs sm:text-sm font-bold text-[var(--color-text-strong)] flex items-center gap-1.5">
+                    <Building size={15} className="text-[var(--color-primary)]" />
+                    <span>Office / Clinic Address</span>
+                    <span className="text-rose-500 font-bold">*</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--color-text-strong)] cursor-pointer select-none px-3 py-1.5 rounded-xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] hover:border-[var(--color-primary)] transition">
+                    <input
+                      type="checkbox"
+                      checked={officeNotAvailable}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setOfficeNotAvailable(checked);
+                        setOfflineLocation(checked ? "Not Available" : "");
+                        clearError("offlineLocation");
+                      }}
+                      className="accent-[var(--color-primary)] w-4 h-4 rounded"
+                    />
+                    <span>Not Available (Online Only)</span>
+                  </label>
+                </div>
+
+                <textarea
+                  rows={2}
+                  disabled={officeNotAvailable}
+                  placeholder="e.g. Suite 402, Care Wellness Clinic, MG Road, Pune"
+                  value={officeNotAvailable ? "Not Available" : offlineLocation}
+                  onChange={(e) => {
+                    setOfflineLocation(e.target.value);
+                    clearError("offlineLocation");
+                  }}
+                  className={`w-full p-3 bg-[var(--color-bg-surface)] border text-xs sm:text-sm text-[var(--color-text-strong)] rounded-xl outline-none transition-all disabled:opacity-60 disabled:cursor-not-allowed ${
+                    fieldErrors.offlineLocation
+                      ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5"
+                      : "border-[var(--color-border-default)] focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-bg-subtle)]"
+                  }`}
+                />
+                {fieldErrors.offlineLocation && (
+                  <p className="text-xs text-rose-500 font-semibold flex items-center gap-1.5 mt-1 animate-pulse bg-rose-500/10 p-2 rounded-lg border border-rose-500/20">
+                    <AlertCircle size={14} className="shrink-0 text-rose-500" />
+                    <span>{fieldErrors.offlineLocation}</span>
+                  </p>
+                )}
+              </div>
+
+              {/* Next-Steps Guidance Box */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-primary-bg-subtle)] border-2 border-[var(--color-border-hover)] flex items-start gap-3">
+                <Info size={18} className="text-[var(--color-primary)] shrink-0 mt-0.5" />
+                <div className="text-xs text-[var(--color-text-strong)] space-y-1">
+                  <p className="font-extrabold">Configure Appointments &amp; Pricing After Signup</p>
+                  <p className="text-[var(--color-text-default)] leading-relaxed">
+                    Once you log in to your Practitioner Portal, visit <strong className="text-[var(--color-text-strong)]">My Profile → Appointment &amp; Pricing Controls</strong> and <strong className="text-[var(--color-text-strong)]">Availability</strong> to set your consultation modes (Online / In-Clinic), session fees, pay-at-clinic policy, and bookable time slots.
+                  </p>
+                </div>
+              </div>
             </motion.div>
           )}
 

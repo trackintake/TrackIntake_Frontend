@@ -232,7 +232,7 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
   };
 
   // If active and feature is allowed, render guarded children immediately
-  if (role === "nutritionist" || (hasActiveSubscription && isFeatureAllowed)) {
+  if (hasActiveSubscription && isFeatureAllowed) {
     return children;
   }
 
@@ -270,12 +270,12 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
           className="text-center mb-10 max-w-2xl mx-auto"
         >
           {isFeatureLocked ? (
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs sm:text-sm font-bold tracking-wide uppercase mb-4 shadow-sm">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs sm:text-sm font-bold tracking-wide uppercase mb-4 shadow-sm">
               <Lock className="w-4 h-4 text-rose-500" />
               <span>Feature Upgrade Required</span>
             </div>
           ) : (
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500/10 to-orange-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs sm:text-sm font-bold tracking-wide uppercase mb-4 shadow-sm">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500/10 to-orange-500/10 border border-amber-500/20 text-amber-700 text-xs sm:text-sm font-bold tracking-wide uppercase mb-4 shadow-sm">
               <Sparkles className="w-4 h-4 text-amber-500 animate-spin" style={{ animationDuration: "6s" }} />
               <span>Active Subscription Required</span>
             </div>
@@ -309,13 +309,13 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
             <motion.div
               initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              className="mt-6 p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/15 to-amber-500/15 border-2 border-amber-500/40 text-center shadow-xs"
+              className="mt-6 p-4 rounded-2xl bg-[var(--color-bg-surface)] border-2 border-amber-400 text-center shadow-xs"
             >
-              <div className="flex items-center justify-center gap-2 text-amber-900 dark:text-amber-100 font-black text-sm sm:text-base">
+              <div className="flex items-center justify-center gap-2 text-[var(--color-text-strong)] font-black text-sm sm:text-base">
                 <Sparkles className="w-5 h-5 text-amber-500 shrink-0" />
                 <span>Buy subscription and admin will approve your account</span>
               </div>
-              <p className="text-xs text-amber-800 dark:text-amber-200 mt-1 max-w-xl mx-auto leading-relaxed">
+              <p className="text-xs text-[var(--color-text-default)] mt-1 max-w-xl mx-auto leading-relaxed">
                 Choose any practitioner plan below to activate your account. Once your subscription is purchased, our administrator will review your submitted credentials and approve your profile for clinical appointments.
               </p>
             </motion.div>
@@ -331,15 +331,15 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
                 className="bg-[var(--color-bg-surface)] border-2 border-[var(--color-border-default)] rounded-3xl p-6 h-96 animate-pulse flex flex-col justify-between"
               >
                 <div className="space-y-4">
-                  <div className="h-6 bg-slate-200 dark:bg-slate-700 rounded-xl w-1/2" />
-                  <div className="h-10 bg-slate-200 dark:bg-slate-700 rounded-xl w-3/4" />
+                  <div className="h-6 bg-slate-200 rounded-xl w-1/2" />
+                  <div className="h-10 bg-slate-200 rounded-xl w-3/4" />
                   <div className="space-y-2 pt-4">
-                    <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded-lg" />
-                    <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded-lg w-5/6" />
-                    <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded-lg w-4/6" />
+                    <div className="h-4 bg-slate-200 rounded-lg" />
+                    <div className="h-4 bg-slate-200 rounded-lg w-5/6" />
+                    <div className="h-4 bg-slate-200 rounded-lg w-4/6" />
                   </div>
                 </div>
-                <div className="h-12 bg-slate-200 dark:bg-slate-700 rounded-2xl" />
+                <div className="h-12 bg-slate-200 rounded-2xl" />
               </div>
             ))}
           </div>
@@ -433,7 +433,7 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
                             }`}
                           >
                             {item.included ? (
-                              <div className="w-5 h-5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                              <div className="w-5 h-5 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
                                 <Check className="w-3.5 h-3.5" />
                               </div>
                             ) : (
@@ -447,19 +447,19 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
                       ) : (
                         <>
                           <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[var(--color-text-strong)]">
-                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
                               <Check className="w-3.5 h-3.5" />
                             </div>
                             <span>Full Dashboard & Tools Access</span>
                           </div>
                           <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[var(--color-text-strong)]">
-                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
                               <Check className="w-3.5 h-3.5" />
                             </div>
                             <span>Direct Chat & Real-Time Updates</span>
                           </div>
                           <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[var(--color-text-strong)]">
-                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                            <div className="w-5 h-5 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
                               <Check className="w-3.5 h-3.5" />
                             </div>
                             <span>Comprehensive Analytics & Reports</span>
@@ -477,7 +477,7 @@ const SubscriptionGuard = ({ children, role = "user", feature = null, featureNam
                     onClick={() => handleBuyPlan(plan)}
                     className={`w-full py-3.5 px-5 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg transition-all ${
                       isCurrentPlan
-                        ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 cursor-default border border-emerald-500/30"
+                        ? "bg-emerald-500/20 text-emerald-700 cursor-default border border-emerald-500/30"
                         : isPopular
                         ? "bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white shadow-amber-500/25 cursor-pointer"
                         : "bg-[var(--color-text-strong)] hover:bg-[var(--color-primary)] text-[var(--color-bg-app)] hover:text-white cursor-pointer"

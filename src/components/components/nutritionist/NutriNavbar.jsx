@@ -6,7 +6,7 @@ import LogoutButton from "../LogoutButton";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "../../context/AuthContext";
 import useWebSockets from "../../../api/useWebSockets";
-import { getMessages, markMessageAsRead } from "../../../api/nutritionistApi";
+import { getMessages, markMessageAsRead, getNutritionistProfile } from "../../../api/nutritionistApi";
 import { getAppointmentNotifications, markAppointmentNotificationsRead } from "../../../api/appointmentApi";
 import toast from "react-hot-toast";
 
@@ -35,6 +35,7 @@ const NutriNavbar = () => {
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isClient, setIsClient] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [needsPracticeSetup, setNeedsPracticeSetup] = useState(false);
     
     const dropdownRef = useRef(null);
     const bellRef = useRef(null);
@@ -126,6 +127,28 @@ const NutriNavbar = () => {
         } catch (error) {
             console.error("Failed to fetch initial nutritionist notifications:", error);
         }
+    }, [user?.id]);
+
+    useEffect(() => {
+        if (!user?.id) return;
+        const checkPracticeSetup = async () => {
+            try {
+                const res = await getNutritionistProfile();
+                const d = res?.data;
+                if (!d) return;
+                const nutri = d.nutritionist_profile || {};
+                const metrics = d.practice_metrics || {};
+                const isFixed = nutri.nutritionist_type === "inhouse" || Boolean(nutri.expert_fixed_pricing_enabled);
+                const missingPrice = !isFixed && Number(nutri.online_price || 0) === 0 && Number(nutri.offline_price || 0) === 0;
+                const missingSlots = Number(metrics.upcoming_slots_count || 0) === 0;
+                setNeedsPracticeSetup(missingPrice || missingSlots);
+            } catch {
+                // Ignore silently
+            }
+        };
+        checkPracticeSetup();
+        window.addEventListener("nutri_profile_updated", checkPracticeSetup);
+        return () => window.removeEventListener("nutri_profile_updated", checkPracticeSetup);
     }, [user?.id]);
 
     useEffect(() => {
@@ -313,9 +336,12 @@ const NutriNavbar = () => {
                             key={to} 
                             to={to} 
                             end={to === "/nutritionist"} 
-                            className={({ isActive }) => `text-sm lg:text-base font-medium transition-colors duration-200 py-1 ${isActive ? "text-[var(--color-primary)] font-bold border-b-2 border-[var(--color-primary)]" : "text-[var(--color-text-default)] hover:text-[var(--color-primary)]"}`}
+                            className={({ isActive }) => `relative inline-flex items-center gap-1.5 text-sm lg:text-base font-medium transition-colors duration-200 py-1 ${isActive ? "text-[var(--color-primary)] font-bold border-b-2 border-[var(--color-primary)]" : "text-[var(--color-text-default)] hover:text-[var(--color-primary)]"}`}
                         >
-                            {label}
+                            <span>{label}</span>
+                            {to === "/nutritionist/profile" && needsPracticeSetup && (
+                                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" title="Practice setup incomplete (pricing or availability)" />
+                            )}
                         </NavLink>
                     ))}
                 </nav>
@@ -466,9 +492,12 @@ const NutriNavbar = () => {
                                             to={to} 
                                             end={to === "/nutritionist"} 
                                             onClick={() => setIsMobileMenuOpen(false)} 
-                                            className={({ isActive }) => `block px-4 py-3 rounded-2xl text-base font-medium transition-all duration-200 ${isActive ? "bg-[var(--color-primary-bg-subtle)] text-[var(--color-primary)] font-bold border border-[var(--color-border-hover)]" : "text-[var(--color-text-default)] hover:bg-[var(--color-bg-interactive-subtle)] hover:text-[var(--color-text-strong)]"}`}
+                                            className={({ isActive }) => `flex items-center justify-between px-4 py-3 rounded-2xl text-base font-medium transition-all duration-200 ${isActive ? "bg-[var(--color-primary-bg-subtle)] text-[var(--color-primary)] font-bold border border-[var(--color-border-hover)]" : "text-[var(--color-text-default)] hover:bg-[var(--color-bg-interactive-subtle)] hover:text-[var(--color-text-strong)]"}`}
                                         >
-                                            {label}
+                                            <span>{label}</span>
+                                            {to === "/nutritionist/profile" && needsPracticeSetup && (
+                                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">Setup</span>
+                                            )}
                                         </NavLink>
                                     ))}
                                 </nav>

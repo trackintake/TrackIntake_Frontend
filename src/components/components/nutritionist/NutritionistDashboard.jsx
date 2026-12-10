@@ -7,9 +7,9 @@ import {
   getPatientProfile,
   downloadPatientTemplate,
   bulkUploadPatients,
+  getNutritionistProfile,
 } from "../../../api/nutritionistApi";
 import { useNavigate } from "react-router-dom";
-import SubscriptionGuard from "../../subscription/SubscriptionGuard";
 import {
   Search,
   UserPlus,
@@ -177,6 +177,14 @@ const NutritionistDashboard = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [setupProfile, setSetupProfile] = useState(null);
+  const [setupDismissed, setSetupDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem("nutri_setup_dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const perPage = 8;
   const navigate = useNavigate();
 
@@ -391,6 +399,84 @@ const NutritionistDashboard = () => {
   useEffect(() => {
     fetchPatients();
   }, [fetchPatients]);
+
+  const fetchSetupProfile = useCallback(async () => {
+    try {
+      const res = await getNutritionistProfile();
+      if (res?.data) setSetupProfile(res.data);
+    } catch {
+      // Non-blocking setup hint; ignore errors silently
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSetupProfile();
+    const handleUpdated = () => fetchSetupProfile();
+    window.addEventListener("nutri_profile_updated", handleUpdated);
+    return () => window.removeEventListener("nutri_profile_updated", handleUpdated);
+  }, [fetchSetupProfile]);
+
+  const setupChecklist = useMemo(() => {
+    if (!setupProfile) return null;
+    const nutri = setupProfile.nutritionist_profile || {};
+    const contact = setupProfile.contact_details || {};
+    const metrics = setupProfile.practice_metrics || {};
+
+    const hasOfflineIssue =
+      Boolean(nutri.is_offline_available) &&
+      (!nutri.offline_location || String(nutri.offline_location).trim().toLowerCase() === "not available");
+    const missingLocation = !contact.city || !contact.state;
+    const modesConfigured = Boolean((nutri.is_online_available || nutri.is_offline_available) && !hasOfflineIssue && !missingLocation);
+
+    const isFixedByAdmin =
+      nutri.nutritionist_type === "inhouse" || Boolean(nutri.expert_fixed_pricing_enabled);
+    const pricingConfigured =
+      isFixedByAdmin ||
+      Number(nutri.online_price || 0) > 0 ||
+      Number(nutri.offline_price || 0) > 0;
+
+    const slotsConfigured = Number(metrics.upcoming_slots_count || 0) > 0;
+
+    const steps = [
+      {
+        id: "modes",
+        title: "Appointment Modes & Clinic Info",
+        desc: hasOfflineIssue
+          ? "Offline visits enabled without a clinic address."
+          : missingLocation
+          ? "Add your practice city & state and review Online / In-Clinic & Pay-at-Clinic settings."
+          : "Configure Online / In-Clinic modes, clinic address & Pay-at-Clinic policy.",
+        done: modesConfigured,
+        ctaLabel: "Configure Profile",
+        onClick: () => navigate(hasOfflineIssue ? "/nutritionist/profile?edit=pricing#pricing-section" : "/nutritionist/profile"),
+      },
+      {
+        id: "pricing",
+        title: "Consultation Pricing & Fees",
+        desc: isFixedByAdmin
+          ? `Managed by Platform Admin (Online ₹${nutri.online_price || 0} / Clinic ₹${nutri.offline_price || 0}).`
+          : pricingConfigured
+          ? `Active rates: Online ₹${nutri.online_price || 0} / Clinic ₹${nutri.offline_price || 0}.`
+          : "Set your Online & In-Clinic session rates so patients can book you.",
+        done: pricingConfigured,
+        ctaLabel: "Set Pricing",
+        onClick: () => navigate("/nutritionist/profile?edit=pricing#pricing-section"),
+      },
+      {
+        id: "slots",
+        title: "Bookable Availability Slots",
+        desc: slotsConfigured
+          ? `${metrics.upcoming_slots_count} upcoming slot(s) published for patients.`
+          : "Add available consultation dates and time slots for patient bookings.",
+        done: slotsConfigured,
+        ctaLabel: "Add Slots",
+        onClick: () => navigate("/nutritionist/availability"),
+      },
+    ];
+
+    const completed = steps.filter((s) => s.done).length;
+    return { steps, completed, total: steps.length, allDone: completed === steps.length };
+  }, [setupProfile, navigate]);
 
   // Reset pagination to 1 whenever filters change
   useEffect(() => {
@@ -875,6 +961,102 @@ const NutritionistDashboard = () => {
       />
 
       <main className="text-[var(--color-text-default)] p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
+        {/* Practice Setup Readiness Checklist Banner (Non-blocking) */}
+        {setupChecklist && !setupChecklist.allDone && !setupDismissed && (
+          <motion.section
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-6 p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-surface)] border-2 border-amber-400 shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-3 flex-wrap mb-3.5">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-500 text-white shrink-0 shadow-xs">
+                  <Sparkles size={18} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm sm:text-base font-black text-[var(--color-text-strong)]">
+                      Complete Your Practice Setup
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">
+                      {setupChecklist.completed} / {setupChecklist.total} Ready
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
+                    Update your profile appointment modes, session pricing, and time slots so patients can discover and book consultations with you.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupDismissed(true);
+                  try { sessionStorage.setItem("nutri_setup_dismissed", "1"); } catch {}
+                }}
+                className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-strong)] hover:bg-black/5 cursor-pointer"
+                title="Dismiss reminder for this session"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="w-full h-1.5 bg-[var(--color-border-default)] rounded-full overflow-hidden mb-4">
+              <div
+                className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-300"
+                style={{ width: `${Math.round((setupChecklist.completed / setupChecklist.total) * 100)}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {setupChecklist.steps.map((item) => (
+                <div
+                  key={item.id}
+                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 bg-[var(--color-bg-app)] ${
+                    item.done
+                      ? "border-emerald-300"
+                      : "border-amber-300 shadow-2xs"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[var(--color-text-strong)] flex items-center gap-1.5">
+                        {item.done ? (
+                          <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                        )}
+                        <span>{item.title}</span>
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                          item.done
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-amber-50 text-amber-700 border border-amber-200"
+                        }`}
+                      >
+                        {item.done ? "Configured" : "Action Needed"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
+                      {item.desc}
+                    </p>
+                  </div>
+                  {!item.done && (
+                    <button
+                      type="button"
+                      onClick={item.onClick}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white text-xs font-bold transition cursor-pointer w-full sm:w-auto self-start"
+                    >
+                      <span>{item.ctaLabel}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </motion.section>
+        )}
+
         <motion.header
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
