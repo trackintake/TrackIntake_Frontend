@@ -105,12 +105,24 @@ const login = (newToken, refreshToken, userInfo) => {
       userInfo.default_nutritionist_name || null,
   };
 
+  try {
+    sessionStorage.removeItem("user_sub_cache");
+    sessionStorage.removeItem("sub_checked");
+  } catch {
+    // ignore storage errors
+  }
+
   storeToken(newToken);
   localStorage.setItem("refreshToken", refreshToken);
   localStorage.setItem("user", JSON.stringify(normalizedUser));
 
   setTokenState(newToken);
   setUser(normalizedUser);
+  try {
+    window.dispatchEvent(new Event("subscription_updated"));
+  } catch {
+    // ignore
+  }
 };
 
 
@@ -131,6 +143,12 @@ const logout = async () => {
     localStorage.removeItem("refreshToken"); // ✅ remove refresh token
     localStorage.removeItem("user");
     localStorage.removeItem("userRole");
+    try {
+      sessionStorage.removeItem("user_sub_cache");
+      sessionStorage.removeItem("sub_checked");
+    } catch {
+      // ignore storage errors
+    }
 
     setTokenState(null);
     setUser(null);

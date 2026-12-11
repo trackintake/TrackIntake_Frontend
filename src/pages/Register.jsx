@@ -29,14 +29,6 @@ const Register = ({ onSwitchToLogin }) => {
   const [otp, setOtp] = useState("");
   const [verificationToken, setVerificationToken] = useState("");
 
-  // Nutritionist Additional Registration Fields
-  const [isOnlineAvailable, setIsOnlineAvailable] = useState(true);
-  const [isOfflineAvailable, setIsOfflineAvailable] = useState(false);
-  const [offlineLocation, setOfflineLocation] = useState("");
-  const [onlinePrice, setOnlinePrice] = useState("");
-  const [offlinePrice, setOfflinePrice] = useState("");
-  const [offlinePaymentRequired, setOfflinePaymentRequired] = useState(true);
-
   const [otpSent, setOtpSent] = useState(false);
   const [otpTimer, setOtpTimer] = useState(0); // 600s = 10 minutes
   const [otpError, setOtpError] = useState("");
@@ -216,15 +208,6 @@ const Register = ({ onSwitchToLogin }) => {
         verification_token: token,
         role,
       };
-
-      if (role === "nutritionist") {
-        payload.is_online_available = isOnlineAvailable;
-        payload.is_offline_available = isOfflineAvailable;
-        payload.offline_location = offlineLocation;
-        payload.online_price = onlinePrice ? parseFloat(onlinePrice) : 0;
-        payload.offline_price = offlinePrice ? parseFloat(offlinePrice) : 0;
-        payload.offline_payment_required = offlinePaymentRequired;
-      }
 
       await registerUser(payload);
 
