@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Smile, AlertCircle, Clock, MessageSquare, Mail, Phone, UserCheck } from 'lucide-react';
+import { Send, Smile, AlertCircle, Clock, MessageSquare, Mail, Phone, UserCheck, ArrowDown } from 'lucide-react';
 import { getMessages, sendMessage, markMessageAsRead, getMyNutritionist } from '../../../api/messagePatientApi';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
@@ -182,7 +182,59 @@ const PatientChatPage = () => {
   const [error, setError] = useState(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const emojiPickerRef = useRef(null);
+  const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const hasInitialScrolledRef = useRef(false);
+  const prevMessageCountRef = useRef(0);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
+
+  const scrollToBottom = useCallback((smooth = true) => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    setHasUnseenBelow(false);
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 120;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollToBottom(!nearBottom && el.scrollHeight > el.clientHeight + 40);
+    if (nearBottom) setHasUnseenBelow(false);
+  }, []);
+
+  useEffect(() => {
+    if (isLoading) return;
+    const prevCount = prevMessageCountRef.current;
+    const currCount = messages.length;
+    prevMessageCountRef.current = currCount;
+
+    if (!hasInitialScrolledRef.current && currCount > 0) {
+      hasInitialScrolledRef.current = true;
+      requestAnimationFrame(() => scrollToBottom(false));
+      return;
+    }
+
+    if (currCount > prevCount) {
+      const latestMsg = messages[currCount - 1];
+      const sentByMe = user?.id && String(latestMsg?.sender_id) === String(user.id);
+      if (sentByMe || isNearBottomRef.current) {
+        requestAnimationFrame(() => scrollToBottom(true));
+      } else {
+        setHasUnseenBelow(true);
+        setShowScrollToBottom(true);
+      }
+    }
+  }, [messages, isLoading, user?.id, scrollToBottom]);
 
   useClickOutside(emojiPickerRef, () => setShowEmojiPicker(false));
 
@@ -329,8 +381,8 @@ const PatientChatPage = () => {
   }
 
   return (
-   <div className="h-screen w-full overflow-hidden bg-[var(--color-bg-app)] p-0 sm:p-4 lg:p-8 font-[var(--font-primary)]">
-        <div className="flex h-full max-w-[1600px] mx-auto overflow-hidden sm:rounded-2xl shadow-[0_12px_60px_-10px_rgba(0,0,0,0.35)]
+   <div className="h-[calc(100dvh-5rem)] min-h-[500px] w-full overflow-hidden bg-[var(--color-bg-app)] p-0 sm:p-4 lg:p-6 font-[var(--font-primary)]">
+        <div className="flex h-full min-h-0 max-w-[1600px] mx-auto overflow-hidden sm:rounded-2xl shadow-[0_12px_60px_-10px_rgba(0,0,0,0.35)]
  border border-black/5">
 
         <aside className="hidden md:flex flex-col w-[320px] lg:w-[360px] border-r border-black/5 bg-[var(--color-bg-surface-alt)]/80 backdrop-blur-xl p-6">
@@ -373,7 +425,7 @@ const PatientChatPage = () => {
             
         </aside>
 
-        <main className="flex flex-col flex-1 w-full overflow-hidden bg-[var(--color-bg-surface)]">
+        <main className="flex flex-col flex-1 min-h-0 w-full overflow-hidden bg-[var(--color-bg-surface)] relative">
           
           <header className="flex items-center p-4 md:p-5 bg-[var(--color-bg-surface-alt)]/70
  backdrop-blur-lg border-b border-[var(--color-border-default)] flex-shrink-0 z-10">
@@ -389,7 +441,11 @@ const PatientChatPage = () => {
             </div>
           </header>
 
-          <div className="flex-1 p-4 md:p-6 overflow-y-auto custom-scrollbar bg-[var(--color-bg-app)] bg-[url('/assets/chat-bg-pattern.png')] bg-cover bg-center bg-fixed">
+          <div
+            ref={messagesContainerRef}
+            onScroll={handleMessagesScroll}
+            className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto custom-scrollbar bg-[var(--color-bg-app)] bg-[url('/assets/chat-bg-pattern.png')] bg-cover bg-center"
+          >
             {isLoading ? (
                <div className="flex items-center justify-center h-full"><PulsingDotsLoader text="Loading Messages..." /></div>
             ) : messages.length > 0 ? (
@@ -405,6 +461,17 @@ const PatientChatPage = () => {
             )}
             <div ref={messagesEndRef} />
           </div>
+
+          {showScrollToBottom && (
+            <button
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              className="absolute right-6 bottom-24 z-20 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--color-primary)] text-white text-xs font-bold shadow-lg hover:bg-[var(--color-primary-hover)] transition-all cursor-pointer"
+            >
+              <ArrowDown size={14} />
+              <span>{hasUnseenBelow ? "New messages" : "Latest"}</span>
+            </button>
+          )}
           
           <footer className="p-3 sm:p-4 bg-[var(--color-bg-surface-glass)] backdrop-blur-lg border-t border-[var(--color-border-default)] flex-shrink-0 z-10">
             <div className="relative">

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Smile, MessageSquare, X, AlertCircle, Clock } from 'lucide-react';
+import { Send, Smile, MessageSquare, X, AlertCircle, Clock, ArrowDown } from 'lucide-react';
 import { getMessages, sendMessage, getMyNutritionist, markMessageAsRead} from "../../../api/messagePatientApi";
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
@@ -151,7 +151,13 @@ const ChatPopUp = ({ isOpen, onClose }) => {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [awaitingAssignment, setAwaitingAssignment] = useState(false);
   
+  const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const hasInitialScrolledRef = useRef(false);
+  const prevMessageCountRef = useRef(0);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
   const popupRef = useRef(null);
   const emojiPickerRef = useRef(null);
   const navigate = useNavigate();
@@ -161,9 +167,56 @@ const ChatPopUp = ({ isOpen, onClose }) => {
     if (showEmojiPicker) setShowEmojiPicker(false);
   });
 
+  const scrollToBottom = useCallback((smooth = true) => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    setHasUnseenBelow(false);
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 100;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollToBottom(!nearBottom && el.scrollHeight > el.clientHeight + 40);
+    if (nearBottom) setHasUnseenBelow(false);
+  }, []);
+
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (!isOpen) {
+      hasInitialScrolledRef.current = false;
+      prevMessageCountRef.current = 0;
+      return;
+    }
+    if (isLoading) return;
+    const prevCount = prevMessageCountRef.current;
+    const currCount = messages.length;
+    prevMessageCountRef.current = currCount;
+
+    if (!hasInitialScrolledRef.current && currCount > 0) {
+      hasInitialScrolledRef.current = true;
+      requestAnimationFrame(() => scrollToBottom(false));
+      return;
+    }
+
+    if (currCount > prevCount) {
+      const latestMsg = messages[currCount - 1];
+      const sentByMe = user?.id && String(latestMsg?.sender_id) === String(user.id);
+      if (sentByMe || isNearBottomRef.current) {
+        requestAnimationFrame(() => scrollToBottom(true));
+      } else {
+        setHasUnseenBelow(true);
+        setShowScrollToBottom(true);
+      }
+    }
+  }, [messages, isOpen, isLoading, user?.id, scrollToBottom]);
 
   useEffect(() => {
     if (!isOpen || !user) {
@@ -205,18 +258,44 @@ const ChatPopUp = ({ isOpen, onClose }) => {
   }, [isOpen, user]);
 
    const onMessage = useCallback((data) => {
-    if (isOpen && nutritionist && (data.sender_id === nutritionist.id || data.receiver_id === nutritionist.id)) {
+    if (!isOpen || !nutritionist || !data) return;
+    const msgSenderId = String(data.sender_id || data.sender?.id || '');
+    const msgReceiverId = String(data.receiver_id || data.receiver?.id || '');
+    const nutriId = String(nutritionist.id || '');
+    if (msgSenderId === nutriId || msgReceiverId === nutriId) {
       setMessages(prev => deduplicateAndMergeMessages(prev, data));
 
-      if (data.sender_id === nutritionist.id) {
+      if (msgSenderId === nutriId) {
         markMessageAsRead({ sender_id: nutritionist.id });
-        // ✅ --- FIX 2: Tell the notification dropdown to clear itself on real-time messages ---
         clearMessageNotifications();
       }
     }
   }, [isOpen, nutritionist]);
 
   useWebSockets({ onMessage, onReminder: () => {} });
+
+  // Fallback sync polling while popup is open
+  useEffect(() => {
+    if (!isOpen || !nutritionist?.id || !user?.id) return;
+    let isStopped = false;
+    const poll = setInterval(async () => {
+      if (isStopped || !localStorage.getItem('token')) return;
+      try {
+        const res = await getMessages({ partner_id: nutritionist.id });
+        if (isStopped) return;
+        const serverMessages = res?.data?.results || res?.data || [];
+        if (serverMessages.length > 0) {
+          setMessages(prev => deduplicateAndMergeMessages(prev, serverMessages));
+        }
+      } catch {
+        // Silent poll error
+      }
+    }, 3000);
+    return () => {
+      isStopped = true;
+      clearInterval(poll);
+    };
+  }, [isOpen, nutritionist?.id, user?.id]);
     
   const handleSendMessage = async (e) => {
     if (e) e.preventDefault();
@@ -273,7 +352,12 @@ const ChatPopUp = ({ isOpen, onClose }) => {
             <button onClick={onClose} className="ml-auto p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text-strong)] rounded-full hover:bg-[var(--color-bg-interactive-subtle)] transition-colors"><X size={20} /></button>
           </header>
 
-            <main className="flex-1 overflow-y-auto custom-scrollbar" style={{backgroundImage: `radial-gradient(var(--color-border-default) 1px, transparent 1px)`, backgroundSize: '20px 20px', backgroundColor: 'var(--color-bg-app)'}}>
+            <main
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+              className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+              style={{backgroundImage: `radial-gradient(var(--color-border-default) 1px, transparent 1px)`, backgroundSize: '20px 20px', backgroundColor: 'var(--color-bg-app)'}}
+            >
             {isLoading ? <div className="flex items-center justify-center h-full"><PulsingDotsLoader text="Loading..." /></div>
             : awaitingAssignment ? <AwaitingAssignmentUI_PopUp />
             : error ? <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-danger-text)] p-4"><AlertCircle size={40} className="mb-2 opacity-50"/><p className="font-semibold">{error}</p></div>
@@ -281,6 +365,17 @@ const ChatPopUp = ({ isOpen, onClose }) => {
             : <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]"><MessageSquare size={48} className="mb-3 opacity-30" /><h4 className="font-semibold text-[var(--color-text-strong)]">Start Chatting</h4><p className="text-sm">Send a message to your nutritionist.</p></div>}
             <div ref={messagesEndRef} />
           </main>
+
+          {showScrollToBottom && (
+            <button
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              className="absolute right-4 bottom-20 z-20 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--color-primary)] text-white text-[11px] font-bold shadow-lg hover:bg-[var(--color-primary-hover)] transition-all cursor-pointer"
+            >
+              <ArrowDown size={13} />
+              <span>{hasUnseenBelow ? "New messages" : "Latest"}</span>
+            </button>
+          )}
 
            <footer className="p-3 border-t border-[var(--color-border-default)] flex-shrink-0 bg-[var(--color-bg-surface-glass)] backdrop-blur-md">
             <div className="relative">

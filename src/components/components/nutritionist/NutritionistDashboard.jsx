@@ -8,6 +8,7 @@ import {
   downloadPatientTemplate,
   bulkUploadPatients,
   getNutritionistProfile,
+  getNutritionistPackageBuyers,
 } from "../../../api/nutritionistApi";
 import { useNavigate } from "react-router-dom";
 import {
@@ -48,6 +49,7 @@ import {
   Filter,
   SlidersHorizontal,
   RotateCcw,
+  Package,
   Apple,
   Activity,
 } from "lucide-react";
@@ -197,6 +199,24 @@ const NutritionistDashboard = () => {
   const [selectedActivity, setSelectedActivity] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
   const [showFilterPanel, setShowFilterPanel] = useState(false);
+  const [selectedPackageFilter, setSelectedPackageFilter] = useState("all"); // "all" | "package_buyers"
+  const [showPackageBuyersModal, setShowPackageBuyersModal] = useState(false);
+  const [packageBuyers, setPackageBuyers] = useState([]);
+  const [loadingPackageBuyers, setLoadingPackageBuyers] = useState(false);
+
+  const openPackageBuyersModal = async () => {
+    setShowPackageBuyersModal(true);
+    setLoadingPackageBuyers(true);
+    try {
+      const res = await getNutritionistPackageBuyers();
+      setPackageBuyers(res.data?.results || []);
+    } catch (err) {
+      console.error("Failed to fetch package buyers:", err);
+      toast.error("Failed to load package buyers.");
+    } finally {
+      setLoadingPackageBuyers(false);
+    }
+  };
 
   // State for enhanced search UX, consistent with Chat component
   const [isSearching, setIsSearching] = useState(false);
@@ -481,7 +501,7 @@ const NutritionistDashboard = () => {
   // Reset pagination to 1 whenever filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedGoal, selectedDiet, selectedGender, selectedCondition, selectedAgeGroup, selectedActivity, sortBy]);
+  }, [selectedGoal, selectedDiet, selectedGender, selectedCondition, selectedAgeGroup, selectedActivity, selectedPackageFilter, sortBy]);
 
   // Statistics for top quick filter chips
   const stats = useMemo(() => {
@@ -489,8 +509,10 @@ const NutritionistDashboard = () => {
     let weightGain = 0;
     let maintenance = 0;
     let specialCare = 0;
+    let packageBuyers = 0;
 
     patients.forEach((p) => {
+      if (p.has_purchased_package) packageBuyers++;
       const g = (p.goal || "").toLowerCase().replace(/ /g, "_").replace(/_weight/g, "");
       if (g.includes("lose")) weightLoss++;
       else if (g.includes("gain")) weightGain++;
@@ -514,6 +536,7 @@ const NutritionistDashboard = () => {
       weightGain,
       maintenance,
       specialCare,
+      packageBuyers,
     };
   }, [patients]);
 
@@ -578,6 +601,11 @@ const NutritionistDashboard = () => {
           const pAct = (patient.activity_level || "").toLowerCase().replace(/[\s_-]/g, "");
           const targetAct = selectedActivity.toLowerCase().replace(/[\s_-]/g, "");
           if (!pAct.includes(targetAct)) return false;
+        }
+
+        // Package Buyer Filter
+        if (selectedPackageFilter === "package_buyers" && !patient.has_purchased_package) {
+          return false;
         }
 
         return true;
@@ -1155,9 +1183,10 @@ const NutritionistDashboard = () => {
               onClick={() => {
                 setSelectedGoal("all");
                 setSelectedCondition("all");
+                setSelectedPackageFilter("all");
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                selectedGoal === "all" && selectedCondition === "all"
+                selectedGoal === "all" && selectedCondition === "all" && selectedPackageFilter === "all"
                   ? "bg-[var(--color-primary)] text-white shadow-xs"
                   : "bg-[var(--color-bg-app)] text-[var(--color-text-strong)] border border-[var(--color-border-default)] hover:border-[var(--color-primary)]"
               }`}
@@ -1219,6 +1248,31 @@ const NutritionistDashboard = () => {
             >
               <HeartPulse size={14} />
               <span>Clinical Care ({stats.specialCare})</span>
+            </button>
+
+            {/* Package Clients */}
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedPackageFilter(selectedPackageFilter === "package_buyers" ? "all" : "package_buyers")
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                selectedPackageFilter === "package_buyers"
+                  ? "bg-indigo-600 text-white shadow-xs ring-2 ring-indigo-400"
+                  : "bg-indigo-500/10 text-indigo-700 border border-indigo-300/40 hover:bg-indigo-100"
+              }`}
+            >
+              <Package size={14} />
+              <span>Package Clients ({stats.packageBuyers})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openPackageBuyersModal}
+              className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[var(--color-bg-app)] text-[var(--color-primary)] border border-[var(--color-primary)]/30 hover:bg-[var(--color-primary)]/10 transition-all cursor-pointer"
+            >
+              <Package size={13} />
+              <span>View Package Purchases</span>
             </button>
           </div>
 
@@ -2350,6 +2404,15 @@ const NutritionistDashboard = () => {
 
                         {/* Badges: Diet & Clinical Conditions */}
                         <div className="flex flex-wrap items-center gap-1.5 mb-3 min-h-[24px]">
+                          {patient.has_purchased_package && patient.active_package && (
+                            <span
+                              title={`Purchased ${patient.active_package.package_title} (₹${patient.active_package.price_paid})`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/10 text-indigo-700 border border-indigo-500/25"
+                            >
+                              <Package size={10} />
+                              <span className="truncate max-w-[140px]">{patient.active_package.package_title}</span>
+                            </span>
+                          )}
                           {patient.diet_type && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 capitalize">
                               <Apple size={10} />
@@ -2425,6 +2488,108 @@ const NutritionistDashboard = () => {
           </div>
         )}
       </main>
+
+      {/* Package Purchases Drawer/Modal */}
+      {showPackageBuyersModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+          <div className="w-full max-w-3xl rounded-2xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[var(--color-border-default)] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-600">
+                  <Package size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[var(--color-text-strong)]">
+                    Package Purchases &amp; Assigned Clients
+                  </h3>
+                  <p className="text-[11px] text-[var(--color-text-muted)]">
+                    Patients who purchased your care packages (automatically assigned to your dashboard).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPackageBuyersModal(false)}
+                className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-app)] cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 max-h-[70vh] overflow-y-auto">
+              {loadingPackageBuyers ? (
+                <div className="py-12 text-center text-xs font-semibold text-[var(--color-text-muted)]">
+                  Loading package buyers...
+                </div>
+              ) : packageBuyers.length === 0 ? (
+                <div className="py-12 text-center">
+                  <Package size={28} className="mx-auto text-[var(--color-text-muted)] mb-2" />
+                  <p className="text-sm font-bold text-[var(--color-text-strong)]">No package purchases yet</p>
+                  <p className="text-xs text-[var(--color-text-muted)] mt-1">
+                    When patients buy your care packages, they will appear here and get assigned to you.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {packageBuyers.map((buyer) => (
+                    <div
+                      key={buyer.id}
+                      className="p-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-extrabold text-[var(--color-text-strong)]">
+                            {buyer.patient_name}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 border border-indigo-500/20">
+                            {buyer.package_title}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              buyer.status === "ACTIVE"
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : "bg-slate-500/15 text-[var(--color-text-muted)]"
+                            }`}
+                          >
+                            {buyer.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[var(--color-text-muted)]">
+                          {buyer.patient_email} • Purchased{" "}
+                          {buyer.purchased_at ? new Date(buyer.purchased_at).toLocaleDateString("en-IN") : "—"}
+                          {buyer.valid_until
+                            ? ` • Valid until ${new Date(buyer.valid_until).toLocaleDateString("en-IN")}`
+                            : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <p className="text-xs font-extrabold text-[var(--color-text-strong)]">
+                            ₹{Number(buyer.price_paid || 0).toLocaleString("en-IN")}
+                          </p>
+                          <p className="text-[10px] font-semibold text-emerald-600">
+                            Net: ₹{Number(buyer.nutritionist_net_amount || 0).toLocaleString("en-IN")} ({buyer.payout_status})
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPackageBuyersModal(false);
+                            navigate(`/nutritionist/patient/${buyer.patient_id}`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[var(--color-primary)] text-white text-xs font-bold hover:bg-[var(--color-primary-hover)] cursor-pointer"
+                        >
+                          Open
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

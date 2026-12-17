@@ -1,6 +1,7 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState, useCallback } from "react";
 import { getPlans, createOrder, activateFreePlan, verifyPayment, getMySubscription, getBillingHistory, extractApiError } from "../../api/subscriptionService";
+import { getPublicNutritionistPackages, createPackageOrder } from "../../api/nutritionistApi";
 import { getPlanFeatureMatrix } from "../../api/planBenefits";
 import FreePlanConfirmModal from "../../components/subscription/FreePlanConfirmModal";
 import { useSubscription } from "../../hook/useSubscription";
@@ -26,7 +27,8 @@ import {
   Bot,
   MessageSquare,
   Flame,
-  ArrowUpRight
+  ArrowUpRight,
+  Package
 } from "lucide-react";
 
 const PlansPage = () => {
@@ -36,7 +38,11 @@ const PlansPage = () => {
 
   const [plans, setPlans] = useState([]);
   const [billingHistory, setBillingHistory] = useState([]);
-  const [activeTab, setActiveTab] = useState("plans"); // "plans" | "billing"
+  const [activeTab, setActiveTab] = useState("plans"); // "plans" | "packages" | "billing"
+  const [inhousePackages, setInhousePackages] = useState([]);
+  const [expertPackages, setExpertPackages] = useState([]);
+  const [loadingPackages, setLoadingPackages] = useState(false);
+  const [buyingPackageId, setBuyingPackageId] = useState(null);
   const [loadingId, setLoadingId] = useState(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [currentSub, setCurrentSub] = useState(null);
@@ -85,6 +91,17 @@ const PlansPage = () => {
         console.error("Failed to load plans:", err);
         toast.error(extractApiError(err, "Could not load plans. Please refresh."));
       });
+
+    setLoadingPackages(true);
+    getPublicNutritionistPackages()
+      .then((res) => {
+        setInhousePackages(res.data?.inhouse_packages || []);
+        setExpertPackages(res.data?.expert_packages || []);
+      })
+      .catch((err) => {
+        console.error("Failed to load practitioner packages:", err);
+      })
+      .finally(() => setLoadingPackages(false));
 
     fetchHistory();
   }, [fetchHistory]);
@@ -167,6 +184,54 @@ const PlansPage = () => {
       toast.error(extractApiError(err, "Failed to initiate payment. Please try again."));
     } finally {
       setLoadingId(null);
+    }
+  };
+
+  const handleBuyPackage = async (pkg) => {
+    if (!pkg) return;
+    try {
+      setBuyingPackageId(pkg.id);
+      const res = await createPackageOrder(pkg.id);
+      const order = res.data || {};
+      if (order.free_activated) {
+        toast.success(`🎉 ${pkg.title} activated! You are now assigned to ${pkg.nutritionist_name || "your nutritionist"}.`);
+        await fetchHistory();
+        setActiveTab("billing");
+        return;
+      }
+
+      const options = {
+        key: order.key,
+        amount: order.amount,
+        currency: order.currency || "INR",
+        order_id: order.order_id,
+        name: "TrackIntake",
+        description: `${pkg.title} (${pkg.duration_days || 30} Days)`,
+        handler: async (response) => {
+          try {
+            await verifyPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            toast.success(`🎉 ${pkg.title} purchased! You have been assigned to ${pkg.nutritionist_name || "your nutritionist"}.`);
+            await fetchHistory();
+            setActiveTab("billing");
+          } catch (verifyErr) {
+            console.error("Package payment verification error:", verifyErr);
+            toast.error(extractApiError(verifyErr, "Payment completed but verification failed. Please contact support."));
+          }
+        },
+        theme: { color: "#ff7a18" },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.open();
+    } catch (err) {
+      console.error("Package checkout failed:", err);
+      toast.error(extractApiError(err, "Failed to initiate package checkout."));
+    } finally {
+      setBuyingPackageId(null);
     }
   };
 
@@ -335,6 +400,17 @@ const PlansPage = () => {
               Available Plans
             </button>
             <button
+              onClick={() => setActiveTab("packages")}
+              className={`pb-3.5 px-2 text-sm font-semibold flex items-center gap-2 border-b-2 transition-all ${
+                activeTab === "packages"
+                  ? "border-orange-500 text-orange-600"
+                  : "border-transparent text-gray-500 hover:text-gray-900"
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              Care Packages ({inhousePackages.length + expertPackages.length})
+            </button>
+            <button
               onClick={() => setActiveTab("billing")}
               className={`pb-3.5 px-2 text-sm font-semibold flex items-center gap-2 border-b-2 transition-all ${
                 activeTab === "billing"
@@ -494,7 +570,156 @@ const PlansPage = () => {
           </div>
         )}
 
-        {/* ── TAB 2: COMPLETE BILLING HISTORY ── */}
+        {/* ── TAB 2: PRACTITIONER CARE PACKAGES ── */}
+        {activeTab === "packages" && (
+          <div className="space-y-8">
+            {loadingPackages ? (
+              <div className="p-12 text-center text-gray-500 space-y-3 bg-white rounded-2xl border border-gray-200">
+                <RefreshCw className="w-7 h-7 text-orange-500 animate-spin mx-auto" />
+                <p className="text-sm font-medium">Loading practitioner care packages...</p>
+              </div>
+            ) : inhousePackages.length === 0 && expertPackages.length === 0 ? (
+              <div className="p-12 text-center bg-white rounded-2xl border border-gray-200 space-y-2">
+                <Package className="w-8 h-8 text-gray-400 mx-auto" />
+                <h3 className="text-base font-bold text-gray-900">No Care Packages Available Yet</h3>
+                <p className="text-xs text-gray-500 max-w-md mx-auto">
+                  Nutritionists and TrackIntake Care Team packages will appear here once published.
+                </p>
+              </div>
+            ) : (
+              <>
+                {inhousePackages.length > 0 && (
+                  <div className="space-y-4">
+                    <div>
+                      <h3 className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                        <ShieldCheck className="w-5 h-5 text-orange-500" />
+                        TrackIntake Care Team Packages
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        Managed by TrackIntake Clinical Nutritionists — includes dedicated guidance and personalized care.
+                      </p>
+                    </div>
+                    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                      {inhousePackages.map((pkg) => (
+                        <div
+                          key={`inhouse-${pkg.id}`}
+                          className="rounded-2xl bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all p-6 flex flex-col justify-between"
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 mb-1.5">
+                                  Clinical Nutritionist
+                                </span>
+                                <h4 className="text-lg font-extrabold text-gray-900">{pkg.title}</h4>
+                                <p className="text-xs font-semibold text-gray-500">
+                                  {pkg.duration_days || 30} Days
+                                </p>
+                              </div>
+                              <span className="text-2xl font-black text-orange-600">
+                                ₹{Number(pkg.price || 0).toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                            {pkg.description && (
+                              <p className="text-xs text-gray-600 leading-relaxed">{pkg.description}</p>
+                            )}
+                            {Array.isArray(pkg.features) && pkg.features.length > 0 && (
+                              <ul className="space-y-1.5 pt-2 border-t border-gray-100">
+                                {pkg.features.map((feat, i) => (
+                                  <li key={i} className="flex items-start gap-2 text-xs text-gray-700">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                                    <span>{feat}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={buyingPackageId === pkg.id}
+                            onClick={() => handleBuyPackage(pkg)}
+                            className="mt-5 w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            {buyingPackageId === pkg.id ? "Processing..." : `Buy Package • ₹${Number(pkg.price || 0).toLocaleString("en-IN")}`}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {expertPackages.length > 0 && (
+                  <div className="space-y-4">
+                    <div>
+                      <h3 className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                        <Crown className="w-5 h-5 text-emerald-600" />
+                        Specialist Nutritionist Packages
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        Purchasing a specialist package assigns you directly to that nutritionist for the duration.
+                      </p>
+                    </div>
+                    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                      {expertPackages.map((pkg) => (
+                        <div
+                          key={`expert-${pkg.id}`}
+                          className="rounded-2xl bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all p-6 flex flex-col justify-between"
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
+                                  <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    {pkg.nutritionist_name || "Specialist Nutritionist"}
+                                  </span>
+                                  {pkg.years_of_experience > 0 && (
+                                    <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
+                                      {pkg.years_of_experience}+ yrs exp
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="text-lg font-extrabold text-gray-900">{pkg.title}</h4>
+                                <p className="text-xs font-semibold text-gray-500">
+                                  {pkg.duration_days || 30} Days
+                                </p>
+                              </div>
+                              <span className="text-2xl font-black text-emerald-600">
+                                ₹{Number(pkg.price || 0).toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                            {pkg.description && (
+                              <p className="text-xs text-gray-600 leading-relaxed">{pkg.description}</p>
+                            )}
+                            {Array.isArray(pkg.features) && pkg.features.length > 0 && (
+                              <ul className="space-y-1.5 pt-2 border-t border-gray-100">
+                                {pkg.features.map((feat, i) => (
+                                  <li key={i} className="flex items-start gap-2 text-xs text-gray-700">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                                    <span>{feat}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={buyingPackageId === pkg.id}
+                            onClick={() => handleBuyPackage(pkg)}
+                            className="mt-5 w-full py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            {buyingPackageId === pkg.id ? "Processing..." : `Buy Package • ₹${Number(pkg.price || 0).toLocaleString("en-IN")}`}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ── TAB 3: COMPLETE BILLING HISTORY ── */}
         {activeTab === "billing" && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm overflow-hidden">
@@ -551,13 +776,24 @@ const PlansPage = () => {
                         return (
                           <tr key={item.id} className="hover:bg-gray-50/60 transition-colors">
                             <td className="py-4 px-6 text-gray-900 font-bold flex items-center gap-2">
-                              <div className={`p-1.5 rounded-lg ${item.plan_type === "consultation" || item.payment_type === "consultation_fee" ? "bg-blue-100 text-blue-600" : "bg-orange-100 text-orange-600"}`}>
-                                <CreditCard className="w-4 h-4" />
+                              <div className={`p-1.5 rounded-lg ${
+                                item.payment_type === "package"
+                                  ? "bg-indigo-100 text-indigo-600"
+                                  : item.plan_type === "consultation" || item.payment_type === "consultation_fee"
+                                  ? "bg-blue-100 text-blue-600"
+                                  : "bg-orange-100 text-orange-600"
+                              }`}>
+                                {item.payment_type === "package" ? <Package className="w-4 h-4" /> : <CreditCard className="w-4 h-4" />}
                               </div>
                               <div>
                                 <span>{item.plan_name}</span>
                                 {(item.plan_type === "consultation" || item.payment_type === "consultation_fee") && (
                                   <span className="block text-[10px] text-blue-600 font-semibold font-mono">Consultation Fee</span>
+                                )}
+                                {item.payment_type === "package" && (
+                                  <span className="block text-[10px] text-indigo-600 font-semibold font-mono">
+                                    Care Package • {item.nutritionist_name || "Clinical Nutritionist"}
+                                  </span>
                                 )}
                               </div>
                             </td>

@@ -46,10 +46,20 @@ const activityLevels = [
 ];
 
 const goals = [
-  { value: "Lose Weight", label: "Lose Weight" },
   { value: "Maintain Weight", label: "Maintain Weight" },
+  { value: "Lose Weight", label: "Lose Weight" },
   { value: "Gain Weight", label: "Gain Weight" },
+  { value: "Control Blood Sugar", label: "Control Blood Sugar (Low Sugar)" },
+  { value: "Control Blood Pressure", label: "Control Blood Pressure (Low BP)" },
+  { value: "Improve Heart Health", label: "Improve Heart Health" },
+  { value: "Thyroid & Hormonal Balance", label: "Thyroid & Hormonal Balance" },
+  { value: "Improve Gut & Digestion", label: "Improve Gut & Digestion" },
+  { value: "PCOS / PCOD Management", label: "PCOS / PCOD Management" },
+  { value: "General Wellness", label: "General Wellness" },
+  { value: "__CUSTOM__", label: "Other / Custom Goal (Type your own)" },
 ];
+
+const PRESET_GOAL_VALUES = goals.filter((g) => g.value !== "__CUSTOM__").map((g) => g.value);
 
 const dietTypeOptions = [
   { value: "Vegetarian", label: "Vegetarian" },
@@ -115,7 +125,7 @@ const initialFormData = {
   mobile_number: "",
   occupation: "",
   activity_level: "",
-  goal: "",
+  goal: "Maintain Weight",
   country: "",
   state: "",
   city: "",
@@ -139,6 +149,7 @@ const UserProfileForm = () => {
   const [isEditing, setIsEditing]     = useState(false);
   const [loading, setLoading]         = useState(false);
   const [focusedField, setFocusedField] = useState(null);
+  const [isCustomGoal, setIsCustomGoal] = useState(false);
 
   // ── Suggestion period preference ─────────────────────────────
   const [suggestionPeriod, setSuggestionPeriod] = useState(
@@ -166,10 +177,13 @@ const UserProfileForm = () => {
         const defaultPhone = data?.mobile_number || storedUser?.phone_number || "";
 
         if (data && Object.keys(data).length > 1) {
+          const loadedGoal = data.goal || "Maintain Weight";
+          setIsCustomGoal(!PRESET_GOAL_VALUES.includes(loadedGoal));
           setFormData({
             ...initialFormData,
             ...data,
             mobile_number:      data.mobile_number || defaultPhone,
+            goal:               loadedGoal,
             is_diabetic:        !!data.is_diabetic,
             is_hypertensive:    !!data.is_hypertensive,
             has_heart_condition:!!data.has_heart_condition,
@@ -398,13 +412,42 @@ const UserProfileForm = () => {
               />
             </div>
 
-            <div className="relative" onFocus={() => setFocusedField("goal")} onBlur={() => setFocusedField(null)}>
-              <label className={floatingLabelStyles(formData.goal, focusedField === "goal")}>Your Goal</label>
-              <Select
-                styles={themedSelectStyles} options={goals} required placeholder=""
-                value={goals.find((o) => o.value === formData.goal)}
-                onChange={(s) => setFormData({ ...formData, goal: s.value })}
-              />
+            <div className="space-y-3">
+              <div className="relative" onFocus={() => setFocusedField("goal")} onBlur={() => setFocusedField(null)}>
+                <label className={floatingLabelStyles(isCustomGoal ? "__CUSTOM__" : formData.goal, focusedField === "goal")}>Your Goal</label>
+                <Select
+                  styles={themedSelectStyles} options={goals} required placeholder=""
+                  value={isCustomGoal ? goals.find((o) => o.value === "__CUSTOM__") : goals.find((o) => o.value === formData.goal)}
+                  onChange={(s) => {
+                    if (s.value === "__CUSTOM__") {
+                      setIsCustomGoal(true);
+                      setFormData({ ...formData, goal: PRESET_GOAL_VALUES.includes(formData.goal) ? "" : formData.goal });
+                    } else {
+                      setIsCustomGoal(false);
+                      setFormData({ ...formData, goal: s.value });
+                    }
+                  }}
+                />
+              </div>
+
+              {isCustomGoal && (
+                <div className="relative">
+                  <label className={floatingLabelStyles(formData.goal, focusedField === "custom_goal")}>
+                    Type your custom goal
+                  </label>
+                  <input
+                    name="goal"
+                    required
+                    maxLength={100}
+                    value={formData.goal || ""}
+                    onChange={handleChange}
+                    onFocus={() => setFocusedField("custom_goal")}
+                    onBlur={() => setFocusedField(null)}
+                    placeholder="e.g. Reduce Fatty Liver, Postpartum Recovery, Lower Uric Acid..."
+                    className={baseInputStyles}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="relative">
@@ -531,7 +574,7 @@ const UserProfileForm = () => {
           <div className="grid grid-cols-1 gap-6 pt-2">
             <div className="relative">
               <label className={floatingLabelStyles(formData.other_chronic_condition, focusedField === "other_chronic_condition")}>
-                Other chronic conditions (if any)
+                Other medical conditions (if not listed above, type here)
               </label>
               <input
                 name="other_chronic_condition"
@@ -539,6 +582,7 @@ const UserProfileForm = () => {
                 onChange={handleChange}
                 onFocus={() => setFocusedField("other_chronic_condition")}
                 onBlur={() => setFocusedField(null)}
+                placeholder="e.g. PCOS, Fatty Liver, Kidney, Migraine..."
                 className={baseInputStyles}
               />
             </div>
