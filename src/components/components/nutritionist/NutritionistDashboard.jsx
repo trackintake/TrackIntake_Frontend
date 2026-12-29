@@ -510,9 +510,11 @@ const NutritionistDashboard = () => {
     let maintenance = 0;
     let specialCare = 0;
     let packageBuyers = 0;
+    let appointmentOnly = 0;
 
     patients.forEach((p) => {
       if (p.has_purchased_package) packageBuyers++;
+      else if (p.has_appointment) appointmentOnly++;
       const g = (p.goal || "").toLowerCase().replace(/ /g, "_").replace(/_weight/g, "");
       if (g.includes("lose")) weightLoss++;
       else if (g.includes("gain")) weightGain++;
@@ -537,6 +539,7 @@ const NutritionistDashboard = () => {
       maintenance,
       specialCare,
       packageBuyers,
+      appointmentOnly,
     };
   }, [patients]);
 
@@ -603,8 +606,11 @@ const NutritionistDashboard = () => {
           if (!pAct.includes(targetAct)) return false;
         }
 
-        // Package Buyer Filter
+        // Package vs Appointment Client Filter
         if (selectedPackageFilter === "package_buyers" && !patient.has_purchased_package) {
+          return false;
+        }
+        if (selectedPackageFilter === "appointment_only" && (!patient.has_appointment || patient.has_purchased_package)) {
           return false;
         }
 
@@ -1264,6 +1270,21 @@ const NutritionistDashboard = () => {
             >
               <Package size={14} />
               <span>Package Clients ({stats.packageBuyers})</span>
+            </button>
+
+            {/* Appointment Clients (No Package Purchased) */}
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedPackageFilter(selectedPackageFilter === "appointment_only" ? "all" : "appointment_only")
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                selectedPackageFilter === "appointment_only"
+                  ? "bg-orange-500 text-white shadow-xs ring-2 ring-orange-400"
+                  : "bg-orange-500/10 text-orange-700 border border-orange-300/40 hover:bg-orange-100"
+              }`}
+            >
+              <span>Appointment Only ({stats.appointmentOnly})</span>
             </button>
 
             <button
@@ -2406,11 +2427,18 @@ const NutritionistDashboard = () => {
                         <div className="flex flex-wrap items-center gap-1.5 mb-3 min-h-[24px]">
                           {patient.has_purchased_package && patient.active_package && (
                             <span
-                              title={`Purchased ${patient.active_package.package_title} (₹${patient.active_package.price_paid})`}
+                              title={`Purchased ${patient.active_package.package_title} (₹${patient.active_package.amount})`}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/10 text-indigo-700 border border-indigo-500/25"
                             >
                               <Package size={10} />
                               <span className="truncate max-w-[140px]">{patient.active_package.package_title}</span>
+                            </span>
+                          )}
+                          {patient.has_appointment && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-500/10 text-orange-700 border border-orange-500/25"
+                            >
+                              <span>{patient.has_purchased_package ? "Appt + Pkg" : "Appointment Client"}</span>
                             </span>
                           )}
                           {patient.diet_type && (

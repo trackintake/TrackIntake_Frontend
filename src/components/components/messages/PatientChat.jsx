@@ -173,6 +173,7 @@ const deduplicateAndMergeMessages = (prevMessages, incoming) => {
 
 const PatientChatPage = () => {
   const { user, loading: authLoading } = useAuth();
+  const [nutritionistsList, setNutritionistsList] = useState([]);
   const [nutritionist, setNutritionist] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState('');
@@ -245,14 +246,17 @@ const PatientChatPage = () => {
       try {
         const nutritionistResponse = await getMyNutritionist();
         const fetchedNutritionist = nutritionistResponse.data;
-        setNutritionist(fetchedNutritionist);
-        const messagesResponse = await getMessages({ partner_id: fetchedNutritionist.id });
+        const list = Array.isArray(fetchedNutritionist?.nutritionists) && fetchedNutritionist.nutritionists.length > 0
+          ? fetchedNutritionist.nutritionists
+          : [fetchedNutritionist];
+        setNutritionistsList(list);
+        setNutritionist(list[0]);
+        const messagesResponse = await getMessages({ partner_id: list[0].id });
         const serverMessages = messagesResponse?.data?.results || messagesResponse?.data || [];
         setMessages(deduplicateAndMergeMessages([], serverMessages));
-        const hasUnread = serverMessages.some(msg => msg.sender_id === fetchedNutritionist.id && !msg.is_read);
+        const hasUnread = serverMessages.some(msg => msg.sender_id === list[0].id && !msg.is_read);
         if (hasUnread) { 
-          await markMessageAsRead({ sender_id: fetchedNutritionist.id }); 
-          // --- CHANGE: CALL THE FUNCTION AFTER MARKING MESSAGES AS READ ---
+          await markMessageAsRead({ sender_id: list[0].id }); 
           clearMessageNotifications();
         }
       } catch (err) {
@@ -262,6 +266,29 @@ const PatientChatPage = () => {
     };
     fetchInitialData();
   }, [user, authLoading]);
+
+  const handleSelectNutritionist = async (targetNutri) => {
+    if (!targetNutri || String(targetNutri.id) === String(nutritionist?.id)) return;
+    setNutritionist(targetNutri);
+    setMessages([]);
+    setIsLoading(true);
+    hasInitialScrolledRef.current = false;
+    prevMessageCountRef.current = 0;
+    try {
+      const messagesResponse = await getMessages({ partner_id: targetNutri.id });
+      const serverMessages = messagesResponse?.data?.results || messagesResponse?.data || [];
+      setMessages(deduplicateAndMergeMessages([], serverMessages));
+      const hasUnread = serverMessages.some(msg => String(msg.sender_id) === String(targetNutri.id) && !msg.is_read);
+      if (hasUnread) {
+        await markMessageAsRead({ sender_id: targetNutri.id });
+        clearMessageNotifications();
+      }
+    } catch {
+      toast.error("Could not load messages for this nutritionist.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const onMessage = useCallback((data) => {
     if (!nutritionist || !data) return;
@@ -392,15 +419,45 @@ const PatientChatPage = () => {
                 </h1>
             </header>
             
-            <div className="flex flex-col items-center text-center p-4 mt-4">
-                <InitialsAvatar name={nutritionist.full_name} size="w-24 h-24" className="ring-4 ring-[var(--color-primary)]/20" />
-                <h2 className="text-xl font-bold text-[var(--color-text-strong)] mt-5">
+            <div className="flex flex-col items-center text-center p-4 mt-2">
+                <InitialsAvatar name={nutritionist.full_name} size="w-20 h-20" className="ring-4 ring-[var(--color-primary)]/20" />
+                <h2 className="text-xl font-bold text-[var(--color-text-strong)] mt-4">
                     {nutritionist.full_name}
                 </h2>
-                <p className="text-sm font-medium text-white bg-[var(--color-primary)] px-3 py-1 rounded-full mt-2">
-                    Verified Nutritionist
+                <p className="text-xs font-semibold text-white bg-[var(--color-primary)] px-3 py-1 rounded-full mt-2">
+                    {nutritionist.relationship || "Verified Nutritionist"}
                 </p>
             </div>
+
+            {nutritionistsList.length > 1 && (
+              <div className="mt-4 pt-4 border-t border-[var(--color-primary)]/10">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] mb-2 px-1">
+                  Your Nutritionists ({nutritionistsList.length})
+                </p>
+                <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                  {nutritionistsList.map((n) => {
+                    const isActive = String(n.id) === String(nutritionist?.id);
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => handleSelectNutritionist(n)}
+                        className={`w-full text-left px-3 py-2 rounded-xl border text-xs transition cursor-pointer flex items-center justify-between gap-2 ${
+                          isActive
+                            ? "bg-[var(--color-primary)]/10 border-[var(--color-primary)] font-bold text-[var(--color-text-strong)]"
+                            : "bg-[var(--color-bg-surface)] border-[var(--color-border-default)] text-[var(--color-text-default)] hover:border-[var(--color-primary)]/50"
+                        }`}
+                      >
+                        <span className="truncate">{n.full_name}</span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--color-bg-app)] text-[var(--color-text-muted)] shrink-0">
+                          {n.relationship || "Assigned"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           
             <div className="border-t border-[var(--color-primary)]/10 my-8"></div>
 
@@ -440,6 +497,28 @@ const PatientChatPage = () => {
               </div>
             </div>
           </header>
+
+          {nutritionistsList.length > 1 && (
+            <div className="md:hidden flex items-center gap-2 px-4 py-2 bg-[var(--color-bg-surface-alt)] border-b border-[var(--color-border-default)] overflow-x-auto no-scrollbar shrink-0">
+              {nutritionistsList.map((n) => {
+                const isActive = String(n.id) === String(nutritionist?.id);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => handleSelectNutritionist(n)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer border transition ${
+                      isActive
+                        ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]"
+                        : "bg-[var(--color-bg-surface)] text-[var(--color-text-default)] border-[var(--color-border-default)]"
+                    }`}
+                  >
+                    {n.full_name} {n.relationship ? `(${n.relationship})` : ""}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div
             ref={messagesContainerRef}

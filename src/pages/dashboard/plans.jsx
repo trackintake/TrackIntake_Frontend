@@ -573,6 +573,72 @@ const PlansPage = () => {
         {/* ── TAB 2: PRACTITIONER CARE PACKAGES ── */}
         {activeTab === "packages" && (
           <div className="space-y-8">
+            {(() => {
+              const myPurchasedPackages = billingHistory.filter(
+                (b) => b.payment_type === "package" && b.status === "success"
+              );
+              if (myPurchasedPackages.length === 0) return null;
+              return (
+                <div className="bg-white rounded-2xl border border-indigo-200/80 shadow-sm p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base sm:text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                        <Package className="w-5 h-5 text-indigo-600" />
+                        Your Purchased Care Packages
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        Active and expired nutritionist packages with validity &amp; expiry dates.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    {myPurchasedPackages.map((item) => {
+                      const isExpired = item.package_status === "EXPIRED" || (item.remaining_days === 0 && item.end_date);
+                      return (
+                        <div
+                          key={`my-pkg-${item.id}`}
+                          className={`p-4 rounded-xl border ${
+                            isExpired
+                              ? "border-rose-200 bg-rose-50/40"
+                              : "border-emerald-200 bg-emerald-50/40"
+                          } space-y-2`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-extrabold text-gray-900 truncate">{item.plan_name}</p>
+                              <p className="text-xs text-gray-600 font-medium">
+                                {item.nutritionist_name || "Clinical Nutritionist"} • {item.duration_days || 30} Days
+                              </p>
+                            </div>
+                            <span
+                              className={`shrink-0 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                                isExpired
+                                  ? "bg-rose-100 text-rose-700"
+                                  : "bg-emerald-100 text-emerald-700"
+                              }`}
+                            >
+                              {isExpired ? "Expired" : `${item.remaining_days ?? 0}d left`}
+                            </span>
+                          </div>
+                          {item.end_date && (
+                            <p className="text-[11px] font-semibold text-gray-700">
+                              {isExpired ? "Expired on " : "Valid until "}
+                              <span className="font-bold">
+                                {new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", {
+                                  day: "numeric",
+                                  month: "short",
+                                  year: "numeric",
+                                })}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             {loadingPackages ? (
               <div className="p-12 text-center text-gray-500 space-y-3 bg-white rounded-2xl border border-gray-200">
                 <RefreshCw className="w-7 h-7 text-orange-500 animate-spin mx-auto" />
@@ -791,9 +857,24 @@ const PlansPage = () => {
                                   <span className="block text-[10px] text-blue-600 font-semibold font-mono">Consultation Fee</span>
                                 )}
                                 {item.payment_type === "package" && (
-                                  <span className="block text-[10px] text-indigo-600 font-semibold font-mono">
-                                    Care Package • {item.nutritionist_name || "Clinical Nutritionist"}
-                                  </span>
+                                  <div className="space-y-0.5 mt-0.5">
+                                    <span className="block text-[10px] text-indigo-600 font-semibold font-mono">
+                                      Care Package • {item.nutritionist_name || "Clinical Nutritionist"} ({item.duration_days || 30}d)
+                                    </span>
+                                    {item.end_date && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                          item.package_status === "EXPIRED" || item.remaining_days === 0
+                                            ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                            : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        }`}
+                                      >
+                                        {item.package_status === "EXPIRED" || item.remaining_days === 0
+                                          ? `Expired on ${new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                                          : `Valid until ${new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} (${item.remaining_days}d left)`}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </td>
