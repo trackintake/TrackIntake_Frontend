@@ -1,7 +1,6 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState, useCallback } from "react";
 import { getPlans, createOrder, activateFreePlan, verifyPayment, getMySubscription, getBillingHistory, extractApiError } from "../../api/subscriptionService";
-import { getPublicNutritionistPackages, createPackageOrder } from "../../api/nutritionistApi";
 import { getPlanFeatureMatrix } from "../../api/planBenefits";
 import FreePlanConfirmModal from "../../components/subscription/FreePlanConfirmModal";
 import { useSubscription } from "../../hook/useSubscription";
@@ -38,11 +37,8 @@ const PlansPage = () => {
 
   const [plans, setPlans] = useState([]);
   const [billingHistory, setBillingHistory] = useState([]);
-  const [activeTab, setActiveTab] = useState("plans"); // "plans" | "packages" | "billing"
-  const [inhousePackages, setInhousePackages] = useState([]);
-  const [expertPackages, setExpertPackages] = useState([]);
-  const [loadingPackages, setLoadingPackages] = useState(false);
-  const [buyingPackageId, setBuyingPackageId] = useState(null);
+  const [activeTab, setActiveTab] = useState("plans"); // "plans" | "billing"
+  const [billingFilter, setBillingFilter] = useState("all"); // "all" | "subscription" | "package" | "consultation_fee"
   const [loadingId, setLoadingId] = useState(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [currentSub, setCurrentSub] = useState(null);
@@ -91,17 +87,6 @@ const PlansPage = () => {
         console.error("Failed to load plans:", err);
         toast.error(extractApiError(err, "Could not load plans. Please refresh."));
       });
-
-    setLoadingPackages(true);
-    getPublicNutritionistPackages()
-      .then((res) => {
-        setInhousePackages(res.data?.inhouse_packages || []);
-        setExpertPackages(res.data?.expert_packages || []);
-      })
-      .catch((err) => {
-        console.error("Failed to load practitioner packages:", err);
-      })
-      .finally(() => setLoadingPackages(false));
 
     fetchHistory();
   }, [fetchHistory]);
@@ -184,54 +169,6 @@ const PlansPage = () => {
       toast.error(extractApiError(err, "Failed to initiate payment. Please try again."));
     } finally {
       setLoadingId(null);
-    }
-  };
-
-  const handleBuyPackage = async (pkg) => {
-    if (!pkg) return;
-    try {
-      setBuyingPackageId(pkg.id);
-      const res = await createPackageOrder(pkg.id);
-      const order = res.data || {};
-      if (order.free_activated) {
-        toast.success(`🎉 ${pkg.title} activated! You are now assigned to ${pkg.nutritionist_name || "your nutritionist"}.`);
-        await fetchHistory();
-        setActiveTab("billing");
-        return;
-      }
-
-      const options = {
-        key: order.key,
-        amount: order.amount,
-        currency: order.currency || "INR",
-        order_id: order.order_id,
-        name: "TrackIntake",
-        description: `${pkg.title} (${pkg.duration_days || 30} Days)`,
-        handler: async (response) => {
-          try {
-            await verifyPayment({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
-            toast.success(`🎉 ${pkg.title} purchased! You have been assigned to ${pkg.nutritionist_name || "your nutritionist"}.`);
-            await fetchHistory();
-            setActiveTab("billing");
-          } catch (verifyErr) {
-            console.error("Package payment verification error:", verifyErr);
-            toast.error(extractApiError(verifyErr, "Payment completed but verification failed. Please contact support."));
-          }
-        },
-        theme: { color: "#ff7a18" },
-      };
-
-      const rzp = new window.Razorpay(options);
-      rzp.open();
-    } catch (err) {
-      console.error("Package checkout failed:", err);
-      toast.error(extractApiError(err, "Failed to initiate package checkout."));
-    } finally {
-      setBuyingPackageId(null);
     }
   };
 
@@ -385,6 +322,97 @@ const PlansPage = () => {
           </div>
         </div>
 
+        {/* ── PURCHASED CARE PACKAGES BANNER (Active & Expired) ── */}
+        {(() => {
+          const purchasedPackages = billingHistory.filter(
+            (b) => (b.payment_type === "package" || b.plan_type === "package") && b.status === "success"
+          );
+          if (purchasedPackages.length === 0) return null;
+
+          return (
+            <div className="bg-white rounded-3xl border border-indigo-200/90 shadow-sm p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center shrink-0">
+                    <Package className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
+                      Your Nutritionist Care Packages
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Track your active and expired practitioner care packages and validity dates.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate("/dashboard/appointments")}
+                  className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition cursor-pointer"
+                >
+                  Browse Practitioners →
+                </button>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {purchasedPackages.map((item) => {
+                  const isExpired =
+                    item.package_status === "EXPIRED" ||
+                    (item.end_date && item.remaining_days === 0);
+                  return (
+                    <div
+                      key={`banner-pkg-${item.id}`}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
+                        isExpired
+                          ? "border-rose-200 bg-rose-50/40"
+                          : "border-emerald-200 bg-emerald-50/40"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block">
+                            {item.nutritionist_name || "Clinical Nutritionist"}
+                          </span>
+                          <p className="text-sm font-extrabold text-gray-900 truncate">{item.plan_name}</p>
+                          <p className="text-xs text-gray-600 font-medium mt-0.5">
+                            {item.duration_days || 30} Days • ₹{Number(item.amount || 0).toLocaleString("en-IN")}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                            isExpired
+                              ? "bg-rose-100 text-rose-700 border border-rose-200"
+                              : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                          }`}
+                        >
+                          {isExpired ? "Expired" : `${item.remaining_days ?? 0}d left`}
+                        </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-gray-700">
+                          {item.end_date
+                            ? `${isExpired ? "Expired on" : "Expires on"} ${new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                            : "Active"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate(isExpired ? "/dashboard/appointments" : "/dashboard/messages")}
+                          className={`font-bold cursor-pointer hover:underline ${
+                            isExpired ? "text-rose-700" : "text-emerald-700"
+                          }`}
+                        >
+                          {isExpired ? "Renew" : "Message →"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ── NAVIGATION TABS (Plans vs. Billing History) ── */}
         <div className="flex items-center justify-between border-b border-gray-200">
           <div className="flex gap-4">
@@ -398,17 +426,6 @@ const PlansPage = () => {
             >
               <Zap className="w-4 h-4" />
               Available Plans
-            </button>
-            <button
-              onClick={() => setActiveTab("packages")}
-              className={`pb-3.5 px-2 text-sm font-semibold flex items-center gap-2 border-b-2 transition-all ${
-                activeTab === "packages"
-                  ? "border-orange-500 text-orange-600"
-                  : "border-transparent text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              <Package className="w-4 h-4" />
-              Care Packages ({inhousePackages.length + expertPackages.length})
             </button>
             <button
               onClick={() => setActiveTab("billing")}
@@ -570,241 +587,47 @@ const PlansPage = () => {
           </div>
         )}
 
-        {/* ── TAB 2: PRACTITIONER CARE PACKAGES ── */}
-        {activeTab === "packages" && (
-          <div className="space-y-8">
-            {(() => {
-              const myPurchasedPackages = billingHistory.filter(
-                (b) => b.payment_type === "package" && b.status === "success"
-              );
-              if (myPurchasedPackages.length === 0) return null;
-              return (
-                <div className="bg-white rounded-2xl border border-indigo-200/80 shadow-sm p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-base sm:text-lg font-extrabold text-gray-900 flex items-center gap-2">
-                        <Package className="w-5 h-5 text-indigo-600" />
-                        Your Purchased Care Packages
-                      </h3>
-                      <p className="text-xs text-gray-500">
-                        Active and expired nutritionist packages with validity &amp; expiry dates.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                    {myPurchasedPackages.map((item) => {
-                      const isExpired = item.package_status === "EXPIRED" || (item.remaining_days === 0 && item.end_date);
-                      return (
-                        <div
-                          key={`my-pkg-${item.id}`}
-                          className={`p-4 rounded-xl border ${
-                            isExpired
-                              ? "border-rose-200 bg-rose-50/40"
-                              : "border-emerald-200 bg-emerald-50/40"
-                          } space-y-2`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-sm font-extrabold text-gray-900 truncate">{item.plan_name}</p>
-                              <p className="text-xs text-gray-600 font-medium">
-                                {item.nutritionist_name || "Clinical Nutritionist"} • {item.duration_days || 30} Days
-                              </p>
-                            </div>
-                            <span
-                              className={`shrink-0 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
-                                isExpired
-                                  ? "bg-rose-100 text-rose-700"
-                                  : "bg-emerald-100 text-emerald-700"
-                              }`}
-                            >
-                              {isExpired ? "Expired" : `${item.remaining_days ?? 0}d left`}
-                            </span>
-                          </div>
-                          {item.end_date && (
-                            <p className="text-[11px] font-semibold text-gray-700">
-                              {isExpired ? "Expired on " : "Valid until "}
-                              <span className="font-bold">
-                                {new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", {
-                                  day: "numeric",
-                                  month: "short",
-                                  year: "numeric",
-                                })}
-                              </span>
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
-            {loadingPackages ? (
-              <div className="p-12 text-center text-gray-500 space-y-3 bg-white rounded-2xl border border-gray-200">
-                <RefreshCw className="w-7 h-7 text-orange-500 animate-spin mx-auto" />
-                <p className="text-sm font-medium">Loading practitioner care packages...</p>
-              </div>
-            ) : inhousePackages.length === 0 && expertPackages.length === 0 ? (
-              <div className="p-12 text-center bg-white rounded-2xl border border-gray-200 space-y-2">
-                <Package className="w-8 h-8 text-gray-400 mx-auto" />
-                <h3 className="text-base font-bold text-gray-900">No Care Packages Available Yet</h3>
-                <p className="text-xs text-gray-500 max-w-md mx-auto">
-                  Nutritionists and TrackIntake Care Team packages will appear here once published.
-                </p>
-              </div>
-            ) : (
-              <>
-                {inhousePackages.length > 0 && (
-                  <div className="space-y-4">
-                    <div>
-                      <h3 className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
-                        <ShieldCheck className="w-5 h-5 text-orange-500" />
-                        TrackIntake Care Team Packages
-                      </h3>
-                      <p className="text-xs text-gray-500">
-                        Managed by TrackIntake Clinical Nutritionists — includes dedicated guidance and personalized care.
-                      </p>
-                    </div>
-                    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                      {inhousePackages.map((pkg) => (
-                        <div
-                          key={`inhouse-${pkg.id}`}
-                          className="rounded-2xl bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all p-6 flex flex-col justify-between"
-                        >
-                          <div className="space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 mb-1.5">
-                                  Clinical Nutritionist
-                                </span>
-                                <h4 className="text-lg font-extrabold text-gray-900">{pkg.title}</h4>
-                                <p className="text-xs font-semibold text-gray-500">
-                                  {pkg.duration_days || 30} Days
-                                </p>
-                              </div>
-                              <span className="text-2xl font-black text-orange-600">
-                                ₹{Number(pkg.price || 0).toLocaleString("en-IN")}
-                              </span>
-                            </div>
-                            {pkg.description && (
-                              <p className="text-xs text-gray-600 leading-relaxed">{pkg.description}</p>
-                            )}
-                            {Array.isArray(pkg.features) && pkg.features.length > 0 && (
-                              <ul className="space-y-1.5 pt-2 border-t border-gray-100">
-                                {pkg.features.map((feat, i) => (
-                                  <li key={i} className="flex items-start gap-2 text-xs text-gray-700">
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                                    <span>{feat}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            disabled={buyingPackageId === pkg.id}
-                            onClick={() => handleBuyPackage(pkg)}
-                            className="mt-5 w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
-                          >
-                            {buyingPackageId === pkg.id ? "Processing..." : `Buy Package • ₹${Number(pkg.price || 0).toLocaleString("en-IN")}`}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {expertPackages.length > 0 && (
-                  <div className="space-y-4">
-                    <div>
-                      <h3 className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
-                        <Crown className="w-5 h-5 text-emerald-600" />
-                        Specialist Nutritionist Packages
-                      </h3>
-                      <p className="text-xs text-gray-500">
-                        Purchasing a specialist package assigns you directly to that nutritionist for the duration.
-                      </p>
-                    </div>
-                    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                      {expertPackages.map((pkg) => (
-                        <div
-                          key={`expert-${pkg.id}`}
-                          className="rounded-2xl bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all p-6 flex flex-col justify-between"
-                        >
-                          <div className="space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-                                  <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    {pkg.nutritionist_name || "Specialist Nutritionist"}
-                                  </span>
-                                  {pkg.years_of_experience > 0 && (
-                                    <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
-                                      {pkg.years_of_experience}+ yrs exp
-                                    </span>
-                                  )}
-                                </div>
-                                <h4 className="text-lg font-extrabold text-gray-900">{pkg.title}</h4>
-                                <p className="text-xs font-semibold text-gray-500">
-                                  {pkg.duration_days || 30} Days
-                                </p>
-                              </div>
-                              <span className="text-2xl font-black text-emerald-600">
-                                ₹{Number(pkg.price || 0).toLocaleString("en-IN")}
-                              </span>
-                            </div>
-                            {pkg.description && (
-                              <p className="text-xs text-gray-600 leading-relaxed">{pkg.description}</p>
-                            )}
-                            {Array.isArray(pkg.features) && pkg.features.length > 0 && (
-                              <ul className="space-y-1.5 pt-2 border-t border-gray-100">
-                                {pkg.features.map((feat, i) => (
-                                  <li key={i} className="flex items-start gap-2 text-xs text-gray-700">
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                                    <span>{feat}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            disabled={buyingPackageId === pkg.id}
-                            onClick={() => handleBuyPackage(pkg)}
-                            className="mt-5 w-full py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
-                          >
-                            {buyingPackageId === pkg.id ? "Processing..." : `Buy Package • ₹${Number(pkg.price || 0).toLocaleString("en-IN")}`}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {/* ── TAB 3: COMPLETE BILLING HISTORY ── */}
+        {/* ── TAB 2: COMPLETE BILLING HISTORY ── */}
         {activeTab === "billing" && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm overflow-hidden">
-              <div className="p-5 sm:p-6 border-b border-gray-100 flex items-center justify-between">
+              <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                     <Receipt className="w-5 h-5 text-orange-500" />
                     Transaction & Billing Records
                   </h3>
-                  <p className="text-xs text-gray-500 mt-0.5">All subscriptions and consultation payments associated with your account.</p>
+                  <p className="text-xs text-gray-500 mt-0.5">All system plans, care packages, and appointment payments associated with your account.</p>
                 </div>
-                <button
-                  onClick={fetchHistory}
-                  disabled={loadingHistory}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center gap-1.5 transition-all"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
-                  Refresh
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { key: "all", label: "All" },
+                    { key: "subscription", label: "System Plans" },
+                    { key: "package", label: "Care Packages" },
+                    { key: "consultation_fee", label: "Appointments" },
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setBillingFilter(f.key)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                        billingFilter === f.key
+                          ? "bg-orange-500 text-white shadow-xs"
+                          : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={fetchHistory}
+                    disabled={loadingHistory}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
+                    Refresh
+                  </button>
+                </div>
               </div>
 
               {loadingHistory ? (
@@ -835,7 +658,16 @@ const PlansPage = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 font-medium">
-                      {billingHistory.map((item) => {
+                      {billingHistory
+                        .filter((item) => {
+                          if (billingFilter === "all") return true;
+                          const isPkg = item.payment_type === "package" || item.plan_type === "package";
+                          const isAppt = item.payment_type === "consultation_fee" || item.plan_type === "consultation";
+                          if (billingFilter === "package") return isPkg;
+                          if (billingFilter === "consultation_fee") return isAppt;
+                          return !isPkg && !isAppt;
+                        })
+                        .map((item) => {
                         const isSuccess = item.status === "success";
                         const isPending = item.status === "pending";
 
