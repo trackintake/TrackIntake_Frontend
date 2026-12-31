@@ -43,6 +43,9 @@ export const getMyInHouseNutritionist = () =>
 export const getExpertNutritionists = () => {
   return axiosInstance.get("/appointments/expert-nutritionists/");
 };
+export const getAllNutritionists = () => {
+  return axiosInstance.get("/appointments/nutritionists/");
+};
 
 /**
  * Get full details of a single appointment (patient or nutritionist)

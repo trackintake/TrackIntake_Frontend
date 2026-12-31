@@ -1,16 +1,16 @@
-import React, { useEffect, useState, useCallback } from "react";
-import { getAvailableSlots, bookAppointment, getMyInHouseNutritionist, getExpertNutritionists } from "../../../api/appointmentApi";
+import React, { useEffect, useState, useCallback, useMemo } from "react";
+import { getAvailableSlots, bookAppointment, getAllNutritionists } from "../../../api/appointmentApi";
 import SlotPicker from "./SlotPicker";
 import { useAuth } from "../../context/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, Clock, User, ChevronRight, CalendarDays, Video, Users, Building2, X, MapPin, Sparkles, CheckCircle2, DollarSign, Award, ShieldCheck, FileText, Check, Star, Info } from "lucide-react";
+import { Calendar, Clock, User, ChevronRight, ChevronLeft, CalendarDays, Video, Users, Building2, X, MapPin, Sparkles, CheckCircle2, DollarSign, Award, ShieldCheck, FileText, Check, Star, Info, Package, Search, SlidersHorizontal, ArrowLeft, Stethoscope, RotateCcw } from "lucide-react";
 import { payConsultationFee, verifyPayment } from "../../../api/subscriptionService";
+import { getPublicNutritionistPackages, createPackageOrder } from "../../../api/nutritionistApi";
 import { useSubscription } from "../../../hook/useSubscription";
 import { toast } from "react-toastify";
 
-// In-memory module caches to eliminate repeat network waterfalls
-let inHouseNutritionistCache = null;
-let expertNutritionistsCache = null;
+// In-memory module cache to eliminate repeat network waterfalls
+let allNutritionistsCache = null;
 
 const CLINICAL_CONDITION_OPTIONS = [
   "Weight Management",
@@ -70,23 +70,32 @@ const BookAppointment = ({ onBooked }) => {
   const { subscription } = useSubscription();
   const hasFreeConsultAvailable = Boolean(
     subscription?.has_plan &&
-      subscription?.is_active &&
-      subscription?.plan?.appointment_allowed &&
-      (Math.max(subscription?.plan?.inhouse_consults || 0, subscription?.plan?.expert_consults || 0) === 0 ||
-        Math.max(subscription?.remaining_inhouse ?? 0, subscription?.remaining_expert ?? 0) > 0)
+    subscription?.is_active &&
+    subscription?.plan?.appointment_allowed &&
+    (Math.max(subscription?.plan?.inhouse_consults || 0, subscription?.plan?.expert_consults || 0) === 0 ||
+      Math.max(subscription?.remaining_inhouse ?? 0, subscription?.remaining_expert ?? 0) > 0)
   );
 
-  const [appointmentCategory, setAppointmentCategory] = useState("IN_HOUSE"); // IN_HOUSE | EXPERT
+  const [appointmentCategory, setAppointmentCategory] = useState("EXPERT"); // IN_HOUSE | EXPERT (internal API only)
   const [appointmentType, setAppointmentType] = useState("VIRTUAL"); // VIRTUAL | IN_PERSON
 
-  const [experts, setExperts] = useState(() => expertNutritionistsCache || []);
+  const [nutritionists, setNutritionists] = useState(() => allNutritionistsCache || []);
+  const [fetchingDirectory, setFetchingDirectory] = useState(!allNutritionistsCache);
+  const [selectedNutritionist, setSelectedNutritionist] = useState(null);
   const [expertId, setExpertId] = useState("");
+  const [nutritionistId, setNutritionistId] = useState(null);
+  const [nutritionistInfo, setNutritionistInfo] = useState(null);
 
-  const [nutritionistId, setNutritionistId] = useState(() => inHouseNutritionistCache?.nutritionist_id || null);
-  const [nutritionistInfo, setNutritionistInfo] = useState(() => inHouseNutritionistCache || null);
+  // Directory Search & Filter States
+  const [searchQuery, setSearchQuery] = useState("");
+  const [conditionFilter, setConditionFilter] = useState("ALL");
+  const [experienceFilter, setExperienceFilter] = useState("0");
+  const [modeFilter, setModeFilter] = useState("ALL"); // ALL | VIRTUAL | IN_PERSON
+  const [sortBy, setSortBy] = useState("RECOMMENDED"); // RECOMMENDED | EXP_DESC | PRICE_ASC | PRICE_DESC
 
   const [date, setDate] = useState(getTodayStr());
   const [slots, setSlots] = useState([]);
+  const [allUpcomingSlots, setAllUpcomingSlots] = useState([]);
 
   const [loading, setLoading] = useState(false);
   const [fetchingSlots, setFetchingSlots] = useState(false);
@@ -102,37 +111,39 @@ const BookAppointment = ({ onBooked }) => {
   const [caseConditions, setCaseConditions] = useState([]);
   const [submittingCase, setSubmittingCase] = useState(false);
 
-  // In-House & Fixed slot Instant Confirmation Modal State (Captures reason & details seamlessly)
+  // Instant Confirmation Modal State (Captures reason & details seamlessly)
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [confirmSlot, setConfirmSlot] = useState(null);
   const [bookingReason, setBookingReason] = useState("");
   const [bookingConditions, setBookingConditions] = useState([]);
   const [confirmingBooking, setConfirmingBooking] = useState(false);
 
-  // Profile modal state (for inspecting full practitioner credentials)
-  const [profileModalNutri, setProfileModalNutri] = useState(null);
-
-  // Helper to directly load slots for a specific nutritionist without waiting for render cycle
+  // Helper to load ALL upcoming slots for calendar + filter by selected date
   const loadSlotsFor = useCallback(async (nutriId, targetDate, targetType) => {
-    if (!nutriId || !targetDate) return;
+    if (!nutriId) return;
 
     setFetchingSlots(true);
     try {
-      const res = await getAvailableSlots(nutriId, targetDate, targetType);
-      let data = Array.isArray(res.data)
+      const res = await getAvailableSlots(nutriId, null, targetType);
+      let raw = Array.isArray(res.data)
         ? res.data
         : res.data?.results || [];
 
       const todayStr = getTodayStr();
-      if (targetDate === todayStr) {
-        const nowStr = new Date().toTimeString().slice(0, 5);
-        data = data.filter((s) => s.start_time > nowStr);
-      } else if (targetDate < todayStr) {
-        data = [];
-      }
+      const nowStr = new Date().toTimeString().slice(0, 5);
+      const validUpcoming = raw.filter((s) => {
+        if (!s.date) return false;
+        if (s.date > todayStr) return true;
+        if (s.date === todayStr) return s.start_time > nowStr;
+        return false;
+      });
 
-      setSlots(data);
+      setAllUpcomingSlots(validUpcoming);
+
+      const effectiveDate = targetDate || todayStr;
+      setSlots(validUpcoming.filter((s) => s.date === effectiveDate));
     } catch {
+      setAllUpcomingSlots([]);
       setSlots([]);
       toast.error("Could not load slots for this selection.");
     } finally {
@@ -140,122 +151,130 @@ const BookAppointment = ({ onBooked }) => {
     }
   }, []);
 
-  // -------------------------------
-  // IN-HOUSE: fetch assigned nutritionist & slots immediately
-  // -------------------------------
+  // Fetch unified nutritionists directory (both In-House and Specialists)
   useEffect(() => {
     if (!user) return;
+    if (allNutritionistsCache) {
+      setNutritionists(allNutritionistsCache);
+      setFetchingDirectory(false);
+      return;
+    }
+    setFetchingDirectory(true);
+    getAllNutritionists()
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        allNutritionistsCache = list;
+        setNutritionists(list);
+      })
+      .catch(() => {
+        setNutritionists([]);
+      })
+      .finally(() => {
+        setFetchingDirectory(false);
+      });
+  }, [user]);
 
-    if (appointmentCategory === "IN_HOUSE") {
-      setExperts([]);
-      setExpertId("");
-
-      // If cached, display instantly and kick off slot fetch right away
-      if (inHouseNutritionistCache) {
-        const cachedId = inHouseNutritionistCache.nutritionist_id;
-        setNutritionistId(cachedId);
-        setNutritionistInfo(inHouseNutritionistCache);
-        loadSlotsFor(cachedId, date, appointmentType);
-        return;
-      }
-
-      setSlots([]);
-      setNutritionistId(null);
-      setNutritionistInfo(null);
-
-      getMyInHouseNutritionist()
-        .then((res) => {
-          if (res.data?.assigned === false || !res.data?.nutritionist_id) {
-            inHouseNutritionistCache = null;
-            setNutritionistId(null);
-            setNutritionistInfo(res.data || { assigned: false });
-            setSlots([]);
-            return;
-          }
-          inHouseNutritionistCache = res.data;
-          const nId = res.data.nutritionist_id;
-          setNutritionistId(nId);
-          setNutritionistInfo(res.data);
-          // Directly load slots without waiting for react state tick
-          if (nId && date) {
-            loadSlotsFor(nId, date, appointmentType);
-          }
-        })
-        .catch(() => {
-          setNutritionistId(null);
-          setNutritionistInfo({ assigned: false });
+  // Distinct condition/specialization options for filter dropdown
+  const conditionOptions = useMemo(() => {
+    const set = new Set();
+    nutritionists.forEach((n) => {
+      if (Array.isArray(n.specializations)) {
+        n.specializations.forEach((s) => {
+          if (s && String(s).trim()) set.add(String(s).trim());
         });
-    }
-  }, [appointmentCategory, user, date, appointmentType, loadSlotsFor]);
-
-  // -------------------------------
-  // EXPERT: fetch expert list with instant cache
-  // -------------------------------
-  useEffect(() => {
-    if (appointmentCategory === "EXPERT") {
-      setNutritionistId(null);
-      setNutritionistInfo(null);
-      setExpertId("");
-      setSlots([]);
-
-      if (expertNutritionistsCache) {
-        setExperts(expertNutritionistsCache);
-        return;
       }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [nutritionists]);
 
-      getExpertNutritionists()
-        .then((res) => {
-          const list = Array.isArray(res.data) ? res.data : [];
-          expertNutritionistsCache = list;
-          setExperts(list);
-        })
-        .catch(() => {
-          setExperts([]);
-        });
-    }
-  }, [appointmentCategory]);
+  // Filtered & sorted nutritionist cards
+  const filteredNutritionists = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const minExp = Number(experienceFilter) || 0;
 
-  // Background prefetch experts for instant category switching
-  useEffect(() => {
-    if (!expertNutritionistsCache) {
-      getExpertNutritionists()
-        .then((res) => {
-          const list = Array.isArray(res.data) ? res.data : [];
-          expertNutritionistsCache = list;
-        })
-        .catch(() => {});
-    }
-  }, []);
+    return nutritionists
+      .filter((n) => {
+        if (q) {
+          const hay = [
+            n.name,
+            n.professional_title,
+            n.qualification,
+            n.city,
+            n.state,
+            n.professional_bio,
+            ...(Array.isArray(n.specializations) ? n.specializations : []),
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (conditionFilter !== "ALL") {
+          const specs = Array.isArray(n.specializations)
+            ? n.specializations.map((s) => String(s).toLowerCase())
+            : [];
+          if (!specs.some((s) => s.includes(conditionFilter.toLowerCase()))) return false;
+        }
+        if (minExp > 0 && Number(n.years_of_experience || 0) < minExp) {
+          return false;
+        }
+        if (modeFilter === "VIRTUAL" && n.is_online_available === false) return false;
+        if (modeFilter === "IN_PERSON" && !n.is_offline_available) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === "EXP_DESC") {
+          return Number(b.years_of_experience || 0) - Number(a.years_of_experience || 0);
+        }
+        if (sortBy === "PRICE_ASC") {
+          return Number(a.online_price || 0) - Number(b.online_price || 0);
+        }
+        if (sortBy === "PRICE_DESC") {
+          return Number(b.online_price || 0) - Number(a.online_price || 0);
+        }
+        // RECOMMENDED: slots available first, then experience
+        const slotDiff = (Number(b.upcoming_slots_count || 0) > 0 ? 1 : 0) - (Number(a.upcoming_slots_count || 0) > 0 ? 1 : 0);
+        if (slotDiff !== 0) return slotDiff;
+        return Number(b.years_of_experience || 0) - Number(a.years_of_experience || 0);
+      });
+  }, [nutritionists, searchQuery, conditionFilter, experienceFilter, modeFilter, sortBy]);
 
-  // Update nutritionist info when expert is selected
-  const handleSelectExpert = (id) => {
-    setExpertId(id);
-    setNutritionistId(id);
+  const handleOpenNutritionist = (nutri) => {
+    const internalCat = nutri.nutritionist_type === "inhouse" ? "IN_HOUSE" : "EXPERT";
+    const initialMode = nutri.is_online_available !== false ? "VIRTUAL" : "IN_PERSON";
+    const todayStr = getTodayStr();
+    setSelectedNutritionist(nutri);
+    setAppointmentCategory(internalCat);
+    setAppointmentType(initialMode);
+    setExpertId(internalCat === "EXPERT" ? nutri.id : "");
+    setNutritionistId(nutri.id);
+    setNutritionistInfo(nutri);
+    setDate(todayStr);
     setSlots([]);
-    const found = experts.find((e) => String(e.id) === String(id));
-    setNutritionistInfo(found || null);
-    if (id && date) {
-      loadSlotsFor(id, date, appointmentType);
-    }
+    setAllUpcomingSlots([]);
+    loadSlotsFor(nutri.id, todayStr, initialMode);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleCategoryChange = (cat) => {
-    setAppointmentCategory(cat);
+  const handleBackToDirectory = () => {
+    setSelectedNutritionist(null);
+    setNutritionistId(null);
+    setNutritionistInfo(null);
+    setExpertId("");
     setSlots([]);
+    setAllUpcomingSlots([]);
   };
 
   const handleTypeChange = (type) => {
     setAppointmentType(type);
-    if (nutritionistId && date) {
+    if (nutritionistId) {
       loadSlotsFor(nutritionistId, date, type);
     }
   };
 
   const handleDateChange = (newDate) => {
     setDate(newDate);
-    if (nutritionistId && newDate) {
-      loadSlotsFor(nutritionistId, newDate, appointmentType);
-    }
+    setSlots(allUpcomingSlots.filter((s) => s.date === newDate));
   };
 
   // Re-fetch slots for current selection
@@ -588,11 +607,10 @@ const BookAppointment = ({ onBooked }) => {
                         type="button"
                         key={cond}
                         onClick={() => toggleCaseCondition(cond)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-                          isSel
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${isSel
                             ? "bg-[#F26722] text-white border-[#F26722] shadow-xs"
                             : "bg-white text-black border-neutral-200 hover:border-neutral-400 hover:bg-neutral-50"
-                        }`}
+                          }`}
                       >
                         {cond}
                       </button>
@@ -718,8 +736,8 @@ const BookAppointment = ({ onBooked }) => {
                   </span>
                 ) : (
                   <span className="font-black text-sm text-[#F26722] bg-white px-2.5 py-1 rounded-lg border border-orange-200 shadow-xs">
-                    ₹{appointmentType === "IN_PERSON" 
-                      ? (confirmSlot?.offline_price ?? confirmSlot?.price ?? nutritionistInfo?.offline_price ?? 0) 
+                    ₹{appointmentType === "IN_PERSON"
+                      ? (confirmSlot?.offline_price ?? confirmSlot?.price ?? nutritionistInfo?.offline_price ?? 0)
                       : (confirmSlot?.online_price ?? confirmSlot?.price ?? nutritionistInfo?.online_price ?? 0)}
                   </span>
                 )}
@@ -752,11 +770,10 @@ const BookAppointment = ({ onBooked }) => {
                         type="button"
                         key={cond}
                         onClick={() => toggleBookingCondition(cond)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-                          isSel
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${isSel
                             ? "bg-[#F26722] text-white border-[#F26722] shadow-xs"
                             : "bg-white text-black border-neutral-200 hover:border-neutral-400 hover:bg-neutral-50"
-                        }`}
+                          }`}
                       >
                         {cond}
                       </button>
@@ -795,15 +812,6 @@ const BookAppointment = ({ onBooked }) => {
             </form>
           </div>
         </div>
-      )}
-
-      {/* Complete Practitioner Profile Modal */}
-      {profileModalNutri && (
-        <ExpertProfileModal
-          nutritionist={profileModalNutri}
-          onClose={() => setProfileModalNutri(null)}
-          onSelect={appointmentCategory === "EXPERT" ? handleSelectExpert : null}
-        />
       )}
 
       {/* Consultation Payment Popup */}
@@ -888,295 +896,763 @@ const BookAppointment = ({ onBooked }) => {
         </div>
       )}
 
-      {/* Booking Form Layout */}
+      {/* Main Content: Either Unified Directory Cards OR Complete Nutritionist Detail + Calendar Booking */}
       <div className="w-full">
-        <BookingForm 
-          appointmentCategory={appointmentCategory}
-          setAppointmentCategory={handleCategoryChange}
-          appointmentType={appointmentType}
-          setAppointmentType={handleTypeChange}
-          experts={experts}
-          expertId={expertId}
-          handleSelectExpert={handleSelectExpert}
-          date={date}
-          setDate={handleDateChange}
-          nutritionistId={nutritionistId}
-          nutritionistInfo={nutritionistInfo}
-          fetchSlots={fetchSlots}
-          fetchingSlots={fetchingSlots}
-          slots={slots}
-          handleBook={handleBook}
-          loading={loading}
-          pendingSlotId={pendingSlotId}
-          onViewProfile={(nutri) => setProfileModalNutri(nutri)}
-          hasFreeConsultAvailable={hasFreeConsultAvailable}
-        />
+        {!selectedNutritionist ? (
+          <NutritionistDirectory
+            nutritionists={filteredNutritionists}
+            totalCount={nutritionists.length}
+            loading={fetchingDirectory}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            conditionFilter={conditionFilter}
+            setConditionFilter={setConditionFilter}
+            conditionOptions={conditionOptions}
+            experienceFilter={experienceFilter}
+            setExperienceFilter={setExperienceFilter}
+            modeFilter={modeFilter}
+            setModeFilter={setModeFilter}
+            sortBy={sortBy}
+            setSortBy={setSortBy}
+            hasFreeConsultAvailable={hasFreeConsultAvailable}
+            onSelectNutritionist={handleOpenNutritionist}
+          />
+        ) : (
+          <NutritionistDetailBooking
+            nutritionist={selectedNutritionist}
+            onBack={handleBackToDirectory}
+            appointmentType={appointmentType}
+            setAppointmentType={handleTypeChange}
+            date={date}
+            setDate={handleDateChange}
+            allUpcomingSlots={allUpcomingSlots}
+            fetchingSlots={fetchingSlots}
+            slots={slots}
+            handleBook={handleBook}
+            loading={loading}
+            pendingSlotId={pendingSlotId}
+            hasFreeConsultAvailable={hasFreeConsultAvailable}
+          />
+        )}
       </div>
     </div>
   );
 };
 
 // ===============================
-// Booking Form Component
+// Unified Nutritionist Directory (Cards & Filters)
 // ===============================
-const BookingForm = ({
-  appointmentCategory,
-  setAppointmentCategory,
+const NutritionistDirectory = ({
+  nutritionists,
+  totalCount,
+  loading,
+  searchQuery,
+  setSearchQuery,
+  conditionFilter,
+  setConditionFilter,
+  conditionOptions,
+  experienceFilter,
+  setExperienceFilter,
+  modeFilter,
+  setModeFilter,
+  sortBy,
+  setSortBy,
+  hasFreeConsultAvailable,
+  onSelectNutritionist,
+}) => {
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 9;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, conditionFilter, experienceFilter, modeFilter, sortBy, nutritionists.length]);
+
+  const totalPages = Math.max(1, Math.ceil(nutritionists.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedNutritionists = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return nutritionists.slice(start, start + pageSize);
+  }, [nutritionists, safePage]);
+
+  const handlePageChange = (nextPage) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    setCurrentPage(clamped);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const hasActiveFilters =
+    searchQuery.trim() !== "" ||
+    conditionFilter !== "ALL" ||
+    experienceFilter !== "0" ||
+    modeFilter !== "ALL" ||
+    sortBy !== "RECOMMENDED";
+
+  const resetFilters = () => {
+    setSearchQuery("");
+    setConditionFilter("ALL");
+    setExperienceFilter("0");
+    setModeFilter("ALL");
+    setSortBy("RECOMMENDED");
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="space-y-6"
+    >
+      {/* Search & Filters Card */}
+      <div className="bg-white rounded-3xl border border-neutral-200/90 p-5 sm:p-7 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-[#F26722] text-white flex items-center justify-center shadow-sm shrink-0">
+              <Stethoscope size={22} />
+            </div>
+            <div>
+              <h2 className="text-xl sm:text-2xl font-black text-neutral-900 font-[var(--font-primary)] tracking-tight">
+                Find Your Clinical Nutritionist
+              </h2>
+              <p className="text-xs sm:text-sm text-neutral-500 font-medium">
+                Showing <span className="font-bold text-neutral-800">{nutritionists.length}</span> of {totalCount} verified practitioners — filter by condition, experience, or consultation mode.
+              </p>
+            </div>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold transition cursor-pointer"
+            >
+              <RotateCcw size={13} /> Reset Filters
+            </button>
+          )}
+        </div>
+
+        {/* Filter Controls Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+          {/* Search Input */}
+          <div className="relative lg:col-span-5">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, disease, qualification, city..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 font-medium focus:bg-white focus:border-[#F26722] focus:ring-2 focus:ring-[#F26722]/15 focus:outline-none transition"
+            />
+          </div>
+
+          {/* Condition / Disease Filter */}
+          <div className="lg:col-span-3">
+            <select
+              value={conditionFilter}
+              onChange={(e) => setConditionFilter(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-xs sm:text-sm text-neutral-800 font-semibold focus:bg-white focus:border-[#F26722] focus:outline-none cursor-pointer transition"
+            >
+              <option value="ALL">All Conditions &amp; Specialties</option>
+              {conditionOptions.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Experience Filter */}
+          <div className="lg:col-span-2">
+            <select
+              value={experienceFilter}
+              onChange={(e) => setExperienceFilter(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-xs sm:text-sm text-neutral-800 font-semibold focus:bg-white focus:border-[#F26722] focus:outline-none cursor-pointer transition"
+            >
+              <option value="0">Any Experience</option>
+              <option value="1">1+ Years</option>
+              <option value="3">3+ Years</option>
+              <option value="5">5+ Years</option>
+              <option value="10">10+ Years</option>
+            </select>
+          </div>
+
+          {/* Sort By */}
+          <div className="lg:col-span-2">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-xs sm:text-sm text-neutral-800 font-semibold focus:bg-white focus:border-[#F26722] focus:outline-none cursor-pointer transition"
+            >
+              <option value="RECOMMENDED">Recommended</option>
+              <option value="EXP_DESC">Most Experienced</option>
+              <option value="PRICE_ASC">Fee: Low to High</option>
+              <option value="PRICE_DESC">Fee: High to Low</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Mode Quick Chips + Popular Conditions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-neutral-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 mr-1 flex items-center gap-1">
+              <SlidersHorizontal size={12} /> Mode:
+            </span>
+            {[
+              { key: "ALL", label: "All Modes" },
+              { key: "VIRTUAL", label: "Online Zoom" },
+              { key: "IN_PERSON", label: "In-Clinic" },
+            ].map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                onClick={() => setModeFilter(m.key)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${modeFilter === m.key
+                    ? "bg-[#F26722] text-white shadow-xs"
+                    : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+                  }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {conditionOptions.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+              {conditionOptions.slice(0, 5).map((cond) => (
+                <button
+                  key={cond}
+                  type="button"
+                  onClick={() => setConditionFilter(conditionFilter === cond ? "ALL" : cond)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition cursor-pointer border ${conditionFilter === cond
+                      ? "bg-orange-50 text-[#F26722] border-[#F26722]"
+                      : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300"
+                    }`}
+                >
+                  {cond}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Practitioner Cards Grid */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[1, 2, 3, 4, 5, 6].map((idx) => (
+            <div key={idx} className="h-72 rounded-3xl bg-white border border-neutral-200 animate-pulse" />
+          ))}
+        </div>
+      ) : nutritionists.length === 0 ? (
+        <div className="p-14 text-center rounded-3xl bg-white border-2 border-dashed border-neutral-200 space-y-2.5">
+          <Users size={38} className="mx-auto text-neutral-300" />
+          <h3 className="text-base font-extrabold text-neutral-900">No Nutritionists Match Your Filters</h3>
+          <p className="text-xs text-neutral-500 max-w-md mx-auto">
+            Try clearing your search query or adjusting the condition and experience filters.
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-2 px-5 py-2.5 rounded-xl bg-[#F26722] text-white text-xs font-bold cursor-pointer shadow-xs"
+            >
+              Show All Nutritionists
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {paginatedNutritionists.map((n) => {
+            const specs = Array.isArray(n.specializations) ? n.specializations : [];
+            const langs = Array.isArray(n.languages_spoken) ? n.languages_spoken : [];
+            const cityState = [n.city, n.state].filter(Boolean).join(", ");
+            const startingFee = n.is_online_available !== false ? (n.online_price ?? 0) : (n.offline_price ?? 0);
+            const openSlots = Number(n.upcoming_slots_count || 0);
+
+            return (
+              <motion.div
+                key={n.id}
+                whileHover={{ y: -4 }}
+                transition={{ duration: 0.2 }}
+                onClick={() => onSelectNutritionist(n)}
+                className="group bg-white rounded-3xl border border-neutral-200/90 hover:border-[#F26722]/70 shadow-xs hover:shadow-xl transition-all duration-200 overflow-hidden flex flex-col justify-between cursor-pointer"
+              >
+                <div>
+                  {/* Subtle Top Accent Bar */}
+                  <div className="h-1.5 w-full bg-gradient-to-r from-[#F26722] via-orange-400 to-amber-400 opacity-85 group-hover:opacity-100 transition-opacity" />
+
+                  <div className="p-5 space-y-3.5">
+                    {/* Top Row: Avatar + Name + Badges */}
+                    <div className="flex items-start gap-3.5">
+                      <div className="w-15 h-15 rounded-2xl bg-gradient-to-br from-[#F26722] to-amber-500 text-white flex items-center justify-center font-black text-xl shadow-sm ring-2 ring-orange-100 shrink-0 overflow-hidden">
+                        {n.profile_photo ? (
+                          <img src={n.profile_photo} alt={n.name} className="w-full h-full object-cover" />
+                        ) : (
+                          (n.name || "C").charAt(0).toUpperCase()
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <h3 className="text-base font-black text-neutral-900 group-hover:text-[#F26722] transition-colors truncate">
+                            {n.name}
+                          </h3>
+                          <CheckCircle2 size={15} className="text-emerald-600 shrink-0" title="Verified Practitioner" />
+                        </div>
+                        <p className="text-xs font-semibold text-neutral-500 truncate mt-0.5">
+                          {n.professional_title || "Clinical Nutritionist"}
+                          {n.qualification ? ` • ${n.qualification}` : ""}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-orange-50 text-[#F26722] border border-orange-200/80">
+                            <Award size={10} /> {n.years_of_experience > 0 ? `${n.years_of_experience}+ yrs exp` : "Clinical Practice"}
+                          </span>
+                          {openSlots > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                              <Clock size={10} /> {openSlots} slots open
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bio snippet */}
+                    {n.professional_bio && (
+                      <p className="text-xs text-neutral-600 line-clamp-2 leading-relaxed">
+                        {n.professional_bio}
+                      </p>
+                    )}
+
+                    {/* Specializations */}
+                    {specs.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {specs.slice(0, 3).map((s, idx) => (
+                          <span key={idx} className="text-[10px] font-semibold px-2.5 py-1 rounded-lg bg-neutral-100/90 text-neutral-700">
+                            {s}
+                          </span>
+                        ))}
+                        {specs.length > 3 && (
+                          <span className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-neutral-50 text-neutral-500">
+                            +{specs.length - 3} more
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Modes, Languages & City */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-neutral-500 pt-0.5">
+                      {n.is_online_available !== false && (
+                        <span className="inline-flex items-center gap-1 text-neutral-700 font-semibold">
+                          <Video size={12} className="text-[#F26722]" /> Online
+                        </span>
+                      )}
+                      {n.is_offline_available && (
+                        <span className="inline-flex items-center gap-1 text-neutral-700 font-semibold">
+                          <Building2 size={12} className="text-[#F26722]" /> In-Clinic
+                        </span>
+                      )}
+                      {cityState && (
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin size={12} className="text-neutral-400" /> {cityState}
+                        </span>
+                      )}
+                      {langs.length > 0 && (
+                        <span className="truncate text-neutral-400">
+                          • {langs.slice(0, 2).join(", ")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer: Price & CTA */}
+                <div className="px-5 py-3.5 bg-neutral-50/80 border-t border-neutral-100 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 block">
+                      Starting Fee
+                    </span>
+                    {hasFreeConsultAvailable ? (
+                      <span className="text-xs font-black text-emerald-700">
+                        Free with Plan{" "}
+                        {startingFee > 0 && <span className="line-through text-neutral-400 font-medium">₹{startingFee}</span>}
+                      </span>
+                    ) : (
+                      <span className="text-base font-black text-neutral-900">
+                        ₹{Number(startingFee || 0).toLocaleString("en-IN")}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectNutritionist(n);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F26722] hover:bg-[#d95616] text-white text-xs font-bold shadow-xs transition cursor-pointer active:scale-95"
+                  >
+                    <span>Book Slot</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pagination Bar */}
+      {!loading && nutritionists.length > pageSize && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white rounded-2xl border border-neutral-200/90 px-4 py-3 shadow-xs">
+          <p className="text-xs font-semibold text-neutral-500">
+            Showing{" "}
+            <span className="font-bold text-neutral-900">
+              {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, nutritionists.length)}
+            </span>{" "}
+            of <span className="font-bold text-neutral-900">{nutritionists.length}</span> practitioners
+          </p>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage === 1}
+              onClick={() => handlePageChange(safePage - 1)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-200 text-xs font-bold text-neutral-700 hover:border-[#F26722] hover:text-[#F26722] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <ChevronLeft size={14} /> Prev
+            </button>
+
+            {Array.from({ length: totalPages }, (_, i) => i + 1)
+              .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
+              .reduce((acc, p, idx, arr) => {
+                if (idx > 0 && p - arr[idx - 1] > 1) acc.push("ellipsis-" + p);
+                acc.push(p);
+                return acc;
+              }, [])
+              .map((item) =>
+                typeof item === "string" ? (
+                  <span key={item} className="px-1.5 text-xs font-bold text-neutral-400">
+                    ...
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => handlePageChange(item)}
+                    className={`w-8 h-8 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      safePage === item
+                        ? "bg-[#F26722] text-white shadow-xs"
+                        : "bg-neutral-50 text-neutral-700 border border-neutral-200 hover:border-[#F26722]"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
+
+            <button
+              type="button"
+              disabled={safePage === totalPages}
+              onClick={() => handlePageChange(safePage + 1)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-200 text-xs font-bold text-neutral-700 hover:border-[#F26722] hover:text-[#F26722] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              Next <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+};
+
+// ===============================
+// Complete Nutritionist Detail & Calendar Slot Booking Page
+// ===============================
+const NutritionistDetailBooking = ({
+  nutritionist,
+  onBack,
   appointmentType,
   setAppointmentType,
-  experts,
-  expertId,
-  handleSelectExpert,
   date,
   setDate,
-  nutritionistId,
-  nutritionistInfo,
-  fetchSlots,
+  allUpcomingSlots,
   fetchingSlots,
   slots,
   handleBook,
   loading,
   pendingSlotId,
-  onViewProfile,
   hasFreeConsultAvailable = false,
 }) => {
+  const [packages, setPackages] = useState([]);
+  const [loadingPackages, setLoadingPackages] = useState(false);
+  const [buyingPkgId, setBuyingPkgId] = useState(null);
+
+  const todayStr = getTodayStr();
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+
+  useEffect(() => {
+    if (!nutritionist?.id) return;
+    let mounted = true;
+    setLoadingPackages(true);
+    getPublicNutritionistPackages({ nutritionist_id: nutritionist.id })
+      .then((res) => {
+        if (mounted) setPackages(res.data?.packages || []);
+      })
+      .catch(() => {
+        if (mounted) setPackages([]);
+      })
+      .finally(() => {
+        if (mounted) setLoadingPackages(false);
+      });
+    return () => { mounted = false; };
+  }, [nutritionist?.id]);
+
+  // Group upcoming slots by YYYY-MM-DD for calendar highlights
+  const slotsByDate = useMemo(() => {
+    const map = {};
+    allUpcomingSlots.forEach((s) => {
+      if (!s.date) return;
+      if (!map[s.date]) map[s.date] = [];
+      map[s.date].push(s);
+    });
+    return map;
+  }, [allUpcomingSlots]);
+
+  // Auto-select earliest available date if today has 0 slots
+  useEffect(() => {
+    if (fetchingSlots || allUpcomingSlots.length === 0) return;
+    if (!slotsByDate[date] || slotsByDate[date].length === 0) {
+      const sortedDates = Object.keys(slotsByDate).sort();
+      if (sortedDates.length > 0) {
+        const firstDate = sortedDates[0];
+        setDate(firstDate);
+        const [y, m] = firstDate.split("-").map(Number);
+        setCalendarMonth(new Date(y, m - 1, 1));
+      }
+    }
+  }, [allUpcomingSlots, fetchingSlots]);
+
+  const calendarDays = useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0=Sun..6=Sat
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      cells.push({ day: d, dateStr });
+    }
+    return cells;
+  }, [calendarMonth]);
+
+  const handleBuyPackage = async (pkg) => {
+    try {
+      setBuyingPkgId(pkg.id);
+      const res = await createPackageOrder(pkg.id);
+      const order = res.data || {};
+      if (order.free_activated) {
+        toast.success(`🎉 ${pkg.title} activated! You are now assigned to ${nutritionist.name}.`);
+        return;
+      }
+      const options = {
+        key: order.key,
+        amount: order.amount,
+        currency: order.currency || "INR",
+        order_id: order.order_id,
+        name: "TrackIntake",
+        description: `${pkg.title} (${pkg.duration_days || 30} Days)`,
+        handler: async (response) => {
+          try {
+            await verifyPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            toast.success(`🎉 ${pkg.title} purchased! You are now assigned to ${nutritionist.name}.`);
+          } catch {
+            toast.error("Payment completed but verification failed. Please check Billing History.");
+          }
+        },
+        theme: { color: "#F26722" },
+      };
+      const rzp = new window.Razorpay(options);
+      rzp.open();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to initiate package checkout.");
+    } finally {
+      setBuyingPkgId(null);
+    }
+  };
+
   const isOnline = appointmentType === "VIRTUAL";
-  const onlinePrice = nutritionistInfo?.online_price;
-  const offlinePrice = nutritionistInfo?.offline_price;
-  const offlineLocation = nutritionistInfo?.offline_location;
-  const selectedExpert = experts.find((e) => String(e.id) === String(expertId));
+  const onlinePrice = nutritionist?.online_price ?? 0;
+  const offlinePrice = nutritionist?.offline_price ?? 0;
+  const offlineLocation = nutritionist?.offline_location || "";
+  const specs = Array.isArray(nutritionist?.specializations) ? nutritionist.specializations : [];
+  const langs = Array.isArray(nutritionist?.languages_spoken) ? nutritionist.languages_spoken : [];
+  const cityState = [nutritionist?.city, nutritionist?.state].filter(Boolean).join(", ");
 
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 20 }}
+    <motion.div
+      initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-      className="bg-[var(--color-bg-surface)] rounded-3xl border-2 border-[var(--color-border-default)] p-4 sm:p-7 shadow-lg space-y-5 sm:space-y-6"
+      className="space-y-5"
     >
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="p-3 bg-orange-50 text-[#F26722] rounded-2xl border border-orange-200 shadow-xs">
-          <CalendarDays className="w-6 h-6" />
-        </div>
-        <div>
-          <h2 className="text-xl font-black text-black font-[var(--font-primary)]">
-            Book Appointment
-          </h2>
-          <p className="text-xs sm:text-sm text-neutral-600 font-medium">
-            Schedule a 1-on-1 virtual Zoom or in-clinic consultation
-          </p>
-        </div>
-      </div>
-
-      {/* Appointment Category Tabs (In-House vs Expert) */}
-      <div className="flex flex-col xs:flex-row gap-1.5 sm:gap-2 bg-neutral-100 p-1.5 rounded-2xl border border-neutral-200">
+      {/* Back Button */}
+      <div className="flex items-center justify-between">
         <button
           type="button"
-          onClick={() => setAppointmentCategory("IN_HOUSE")}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            appointmentCategory === "IN_HOUSE" 
-              ? "bg-[#F26722] text-white shadow-md" 
-              : "text-neutral-600 hover:text-black"
-          }`}
+          onClick={onBack}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] hover:border-[#F26722] text-xs sm:text-sm font-bold text-[var(--color-text-strong)] hover:text-[#F26722] transition cursor-pointer shadow-xs"
         >
-          <Building2 size={16} />
-          <span>In-House Nutritionist</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setAppointmentCategory("EXPERT")}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-            appointmentCategory === "EXPERT" 
-              ? "bg-[#F26722] text-white shadow-md" 
-              : "text-neutral-600 hover:text-black"
-          }`}
-        >
-          <Users size={16} />
-          <span>Specialist Expert</span>
+          <ArrowLeft size={16} />
+          <span>Back to All Nutritionists</span>
         </button>
       </div>
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={appointmentCategory}
-          initial={{ opacity: 0, x: -10 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: 10 }}
-          transition={{ duration: 0.2 }}
-          className="space-y-4"
-        >
-          {/* In-House Assigned Practitioner Card or Pending Assignment Notice */}
-          {appointmentCategory === "IN_HOUSE" && !nutritionistId && (
-            <div className="p-4 rounded-2xl bg-orange-50/70 border-2 border-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-[#F26722] text-white flex items-center justify-center shrink-0 shadow-xs">
-                  <Clock size={20} />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-sm font-black text-black">
-                      Waiting for Admin to Assign Your In-House Nutritionist
-                    </h3>
-                    {nutritionistInfo?.has_paid_inhouse_plan && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        {nutritionistInfo.plan_name || "Paid Plan"} Active
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-neutral-700 font-medium mt-1">
-                    Our team will assign a dedicated In-House Nutritionist to your account shortly. In the meantime, you can also browse and book a Specialist Expert directly.
-                  </p>
-                </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Complete Nutritionist Profile & Care Packages */}
+        <div className="lg:col-span-5 bg-white text-black rounded-3xl border-2 border-neutral-200 shadow-lg overflow-hidden">
+          <div className="p-6 text-white bg-gradient-to-r from-orange-500 via-[#F26722] to-amber-600">
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-md text-white flex items-center justify-center text-2xl font-black border border-white/30 overflow-hidden shrink-0">
+                {nutritionist.profile_photo ? (
+                  <img src={nutritionist.profile_photo} alt={nutritionist.name} className="w-full h-full object-cover" />
+                ) : (
+                  (nutritionist.name || "C").charAt(0).toUpperCase()
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => handleCategoryChange("EXPERT")}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F26722] hover:bg-[#d95616] text-white text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0"
-              >
-                <Users size={13} />
-                <span>Browse Experts</span>
-              </button>
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-black/20 text-white mb-1">
+                  <CheckCircle2 size={11} /> Verified Clinical Nutritionist
+                </span>
+                <h2 className="text-xl font-black font-[var(--font-primary)] truncate">{nutritionist.name}</h2>
+                <p className="text-xs text-white/90 font-medium">
+                  {nutritionist.professional_title || "Clinical Nutritionist"}
+                  {nutritionist.qualification ? ` • ${nutritionist.qualification}` : ""}
+                </p>
+              </div>
             </div>
-          )}
+          </div>
 
-          {appointmentCategory === "IN_HOUSE" && nutritionistId && (
-            <div className="p-4 rounded-2xl bg-white border-2 border-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-[#F26722] text-white flex items-center justify-center font-black text-lg shadow-xs shrink-0 overflow-hidden">
-                  {nutritionistInfo?.profile_photo ? (
-                    <img src={nutritionistInfo.profile_photo} alt={nutritionistInfo.nutritionist_name || nutritionistInfo.name} className="w-full h-full object-cover" />
-                  ) : (
-                    (nutritionistInfo?.nutritionist_name || nutritionistInfo?.name || "V").charAt(0).toUpperCase()
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <h3 className="text-sm font-black text-black truncate">
-                      {nutritionistInfo?.nutritionist_name || nutritionistInfo?.name || "Assigned In-House Nutritionist"}
-                    </h3>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-orange-50 text-[#F26722] border border-orange-200">
-                      <Building2 size={10} className="text-[#F26722]" /> In-House Care Team
+          <div className="p-5 sm:p-6 space-y-5 text-xs">
+            {/* Quick Credentials Grid */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-2xl bg-neutral-50 border border-neutral-200">
+                <span className="text-[10px] font-bold text-neutral-500 block uppercase">Experience</span>
+                <span className="font-extrabold text-black text-sm">
+                  {nutritionist.years_of_experience > 0 ? `${nutritionist.years_of_experience}+ Years` : "Clinical Practice"}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl bg-neutral-50 border border-neutral-200">
+                <span className="text-[10px] font-bold text-neutral-500 block uppercase">Practice</span>
+                <span className="font-extrabold text-black text-xs truncate block">
+                  {nutritionist.current_organization || "TrackIntake Network"}
+                </span>
+              </div>
+            </div>
+
+            {nutritionist.professional_bio && (
+              <div>
+                <h4 className="font-bold text-black mb-1.5 uppercase tracking-wider text-[11px]">About Nutritionist</h4>
+                <p className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200 text-neutral-800 leading-relaxed">
+                  {nutritionist.professional_bio}
+                </p>
+              </div>
+            )}
+
+            {specs.length > 0 && (
+              <div>
+                <h4 className="font-bold text-black mb-1.5 uppercase tracking-wider text-[11px]">Specializations &amp; Conditions</h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {specs.map((s, i) => (
+                    <span key={i} className="px-2.5 py-1 rounded-lg bg-orange-50 text-[#F26722] border border-orange-200 text-xs font-semibold">
+                      {s}
                     </span>
-                  </div>
-                  <p className="text-xs text-neutral-600 font-semibold truncate mt-0.5">
-                    {nutritionistInfo?.professional_title || "Clinical Nutritionist"} {nutritionistInfo?.qualification ? `• ${nutritionistInfo.qualification}` : ""}
-                    {(nutritionistInfo?.city || nutritionistInfo?.state) ? ` • ${[nutritionistInfo.city, nutritionistInfo.state].filter(Boolean).join(", ")}` : ""}
-                  </p>
-                  <p className="text-[11px] text-black font-semibold mt-1 flex items-center gap-1">
-                    <CheckCircle2 size={12} className="text-[#F26722]" /> Rate: <span className="font-black text-[#F26722]">₹{appointmentType === "IN_PERSON" ? (nutritionistInfo?.offline_price ?? 0) : (nutritionistInfo?.online_price ?? 0)}</span> • Dedicated platform care
-                  </p>
-                </div>
-              </div>
-
-              {nutritionistInfo && (
-                <button
-                  type="button"
-                  onClick={() => onViewProfile?.(nutritionistInfo)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-neutral-300 hover:border-[#F26722] text-black hover:text-[#F26722] text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0"
-                >
-                  <User size={13} />
-                  <span>View Full Profile</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Expert Selector & Profile Preview Card */}
-          {appointmentCategory === "EXPERT" && (
-            <div className="space-y-3">
-              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-                Select Specialist
-              </label>
-              <div className="relative">
-                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" size={17} />
-                <select
-                  value={expertId}
-                  onChange={(e) => handleSelectExpert(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-[var(--color-bg-surface-alt)] border-2 border-[var(--color-border-default)] rounded-2xl focus:border-[var(--color-primary)] focus:outline-none transition-all text-xs sm:text-sm text-[var(--color-text-strong)] appearance-none cursor-pointer font-semibold"
-                >
-                  <option value="">-- Choose Expert Nutritionist --</option>
-                  {experts.map((exp) => (
-                    <option key={exp.id} value={exp.id}>
-                      {exp.name} {exp.professional_title ? `(${exp.professional_title})` : ""}
-                    </option>
                   ))}
-                </select>
+                </div>
               </div>
+            )}
 
-              {/* Selected Expert Profile Preview Card */}
-              {selectedExpert && (
-                <div className="p-4 rounded-2xl bg-white border-2 border-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-[#F26722] text-white flex items-center justify-center font-black text-lg shadow-xs shrink-0 overflow-hidden">
-                      {selectedExpert.profile_photo ? (
-                        <img src={selectedExpert.profile_photo} alt={selectedExpert.name} className="w-full h-full object-cover" />
-                      ) : (
-                        (selectedExpert.name || "E").charAt(0).toUpperCase()
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h3 className="text-sm font-black text-black truncate">
-                          {selectedExpert.name}
-                        </h3>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-orange-50 text-[#F26722] border border-orange-200">
-                          <Sparkles size={10} className="text-[#F26722]" /> Specialist Expert
-                        </span>
-                        {selectedExpert.years_of_experience > 0 && (
-                          <span className="text-[10px] font-bold text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded-md">
-                            {selectedExpert.years_of_experience}+ yrs exp
-                          </span>
-                        )}
+            {langs.length > 0 && (
+              <div>
+                <h4 className="font-bold text-black mb-1.5 uppercase tracking-wider text-[11px]">Languages Spoken</h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {langs.map((l, i) => (
+                    <span key={i} className="px-2.5 py-1 rounded-md bg-neutral-100 text-black border border-neutral-200 text-xs font-medium">
+                      {l}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(cityState || offlineLocation) && (
+              <div className="p-3.5 rounded-2xl bg-orange-50/70 border border-orange-200 text-black space-y-1">
+                {cityState && (
+                  <p className="font-bold flex items-center gap-1.5">
+                    <MapPin size={13} className="text-[#F26722]" />
+                    <span>{cityState}</span>
+                  </p>
+                )}
+                {offlineLocation && offlineLocation !== "Not Available" && (
+                  <p className="text-neutral-700 pl-5">{offlineLocation}</p>
+                )}
+              </div>
+            )}
+
+            {/* Care Packages */}
+            <div className="pt-2 border-t border-neutral-200">
+              <h4 className="font-bold text-black mb-2 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                <Package size={13} className="text-[#F26722]" /> Care Packages
+              </h4>
+              {loadingPackages ? (
+                <p className="text-xs text-neutral-500">Loading packages...</p>
+              ) : packages.length === 0 ? (
+                <p className="text-xs text-neutral-500 italic">No care packages published yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {packages.map((pkg) => (
+                    <div
+                      key={pkg.id}
+                      className="p-3 rounded-2xl border border-neutral-200 bg-neutral-50 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-extrabold text-black text-xs">{pkg.title}</p>
+                        <p className="text-[11px] text-neutral-600">
+                          {pkg.duration_days || 30} Days{pkg.description ? ` • ${pkg.description}` : ""}
+                        </p>
                       </div>
-                      <p className="text-xs text-neutral-600 font-semibold truncate mt-0.5">
-                        {selectedExpert.professional_title || "Clinical Specialist"} {selectedExpert.qualification ? `• ${selectedExpert.qualification}` : ""}
-                        {(selectedExpert.city || selectedExpert.state) ? ` • ${[selectedExpert.city, selectedExpert.state].filter(Boolean).join(", ")}` : ""}
-                      </p>
-                      {selectedExpert.specializations?.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1.5">
-                          {selectedExpert.specializations.slice(0, 3).map((spec, i) => (
-                            <span key={i} className="text-[10px] font-bold bg-orange-50 text-[#F26722] border border-orange-200 px-2 py-0.5 rounded-md">
-                              {spec}
-                            </span>
-                          ))}
-                          {selectedExpert.specializations.length > 3 && (
-                            <span className="text-[10px] font-bold text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded-md">
-                              +{selectedExpert.specializations.length - 3} more
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        disabled={buyingPkgId === pkg.id}
+                        onClick={() => handleBuyPackage(pkg)}
+                        className="shrink-0 px-3 py-1.5 rounded-xl bg-[#F26722] hover:bg-[#d95616] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {buyingPkgId === pkg.id ? "..." : `Buy ₹${Number(pkg.price || 0).toLocaleString("en-IN")}`}
+                      </button>
                     </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onViewProfile?.(selectedExpert)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-neutral-300 hover:border-[#F26722] text-black hover:text-[#F26722] text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0"
-                  >
-                    <User size={13} />
-                    <span>View Complete Profile & Credentials</span>
-                  </button>
+                  ))}
                 </div>
               )}
             </div>
-          )}
+          </div>
+        </div>
 
+        {/* Right Column: Consultation Mode + Interactive Calendar + Time Slots */}
+        <div className="lg:col-span-7 bg-[var(--color-bg-surface)] rounded-3xl border-2 border-[var(--color-border-default)] p-5 sm:p-7 shadow-lg space-y-6">
           {/* Consultation Mode Selection */}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label className="block text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-              Choose Consultation Mode
+              1. Choose Consultation Mode
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Virtual Option */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setAppointmentType("VIRTUAL")}
-                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${
-                  isOnline
+                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${isOnline
                     ? "border-[#F26722] bg-orange-50/60 shadow-xs ring-1 ring-[#F26722]"
                     : "border-neutral-200 bg-white hover:border-neutral-300"
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <span className={`p-2 rounded-xl ${isOnline ? "bg-[#F26722] text-white" : "bg-neutral-100 text-neutral-700"}`}>
@@ -1192,28 +1668,22 @@ const BookingForm = ({
                     {hasFreeConsultAvailable ? (
                       <span className="inline-flex items-center gap-1 font-black text-emerald-700">
                         Free with Plan
-                        {(onlinePrice ?? 0) > 0 && (
-                          <span className="line-through text-neutral-400 font-medium">₹{onlinePrice}</span>
-                        )}
+                        {onlinePrice > 0 && <span className="line-through text-neutral-400 font-medium">₹{onlinePrice}</span>}
                       </span>
                     ) : (
-                      <>
-                        Rate: <span className="font-black text-[#F26722]">₹{onlinePrice ?? 0}</span>
-                      </>
+                      <>Rate: <span className="font-black text-[#F26722]">₹{onlinePrice}</span></>
                     )}
                   </p>
                 </div>
               </button>
 
-              {/* In-Person Option */}
               <button
                 type="button"
                 onClick={() => setAppointmentType("IN_PERSON")}
-                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${
-                  !isOnline
+                className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between ${!isOnline
                     ? "border-[#F26722] bg-orange-50/60 shadow-xs ring-1 ring-[#F26722]"
                     : "border-neutral-200 bg-white hover:border-neutral-300"
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
                   <span className={`p-2 rounded-xl ${!isOnline ? "bg-[#F26722] text-white" : "bg-neutral-100 text-neutral-700"}`}>
@@ -1229,14 +1699,10 @@ const BookingForm = ({
                     {hasFreeConsultAvailable ? (
                       <span className="inline-flex items-center gap-1 font-black text-emerald-700">
                         Free with Plan
-                        {(offlinePrice ?? 0) > 0 && (
-                          <span className="line-through text-neutral-400 font-medium">₹{offlinePrice}</span>
-                        )}
+                        {offlinePrice > 0 && <span className="line-through text-neutral-400 font-medium">₹{offlinePrice}</span>}
                       </span>
                     ) : (
-                      <>
-                        Rate: <span className="font-black text-[#F26722]">₹{offlinePrice ?? 0}</span>
-                      </>
+                      <>Rate: <span className="font-black text-[#F26722]">₹{offlinePrice}</span></>
                     )}
                   </p>
                 </div>
@@ -1244,93 +1710,111 @@ const BookingForm = ({
             </div>
           </div>
 
-          {/* In-Clinic Location Banner (if selected & available) */}
-          {!isOnline && offlineLocation && (
-            <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-orange-50/60 border border-orange-200 text-black text-xs">
-              <MapPin size={16} className="text-[#F26722] shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-black">Clinic Practice Location:</p>
-                <p className="text-neutral-700">{offlineLocation}</p>
+          {/* Interactive Calendar View */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
+                2. Select Date on Calendar
+              </label>
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-neutral-600">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Slots Available
+                </span>
               </div>
             </div>
-          )}
 
-          {/* Date Selector with Quick Chips */}
-          <div className="space-y-1.5">
-            <label className="block text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-              Select Appointment Date
-            </label>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <div className="flex items-center gap-2">
-                {["Today", "Tomorrow"].map((d, i) => (
-                  <button
-                    type="button"
-                    key={d}
-                    onClick={() => setDate(i === 0 ? getTodayStr() : getTomorrowStr())}
-                    className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs font-bold border-2 transition-all cursor-pointer text-center ${
-                      date === (i === 0 ? getTodayStr() : getTomorrowStr())
-                        ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)] shadow-xs"
-                        : "border-[var(--color-border-default)] bg-[var(--color-bg-surface-alt)] text-[var(--color-text-strong)]"
-                    }`}
-                  >
-                    {d}
-                  </button>
+            <div className="rounded-2xl border-2 border-neutral-200 bg-white p-4">
+              {/* Calendar Month Header */}
+              <div className="flex items-center justify-between mb-3">
+                <button
+                  type="button"
+                  onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))}
+                  className="p-2 rounded-xl hover:bg-neutral-100 text-neutral-700 cursor-pointer"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <h3 className="text-sm sm:text-base font-black text-black font-[var(--font-primary)]">
+                  {calendarMonth.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1))}
+                  className="p-2 rounded-xl hover:bg-neutral-100 text-neutral-700 cursor-pointer"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+
+              {/* Weekday Labels */}
+              <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-neutral-400 mb-1.5">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => (
+                  <div key={w} className="py-1">{w}</div>
                 ))}
               </div>
 
-              <div className="relative flex-1 w-full min-w-0">
-                <input
-                  type="date"
-                  min={getTodayStr()}
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-[var(--color-bg-surface-alt)] border-2 border-[var(--color-border-default)] rounded-xl focus:border-[var(--color-primary)] focus:outline-none transition-all text-xs sm:text-sm text-[var(--color-text-strong)] font-semibold"
-                />
+              {/* Day Cells */}
+              <div className="grid grid-cols-7 gap-1.5">
+                {calendarDays.map((cell, idx) => {
+                  if (!cell) return <div key={`empty-${idx}`} />;
+                  const isPast = cell.dateStr < todayStr;
+                  const daySlots = slotsByDate[cell.dateStr] || [];
+                  const hasSlots = daySlots.length > 0;
+                  const isSelected = date === cell.dateStr;
+
+                  return (
+                    <button
+                      key={cell.dateStr}
+                      type="button"
+                      disabled={isPast}
+                      onClick={() => setDate(cell.dateStr)}
+                      className={`relative h-12 rounded-xl flex flex-col items-center justify-center transition-all text-xs font-bold ${isPast
+                          ? "text-neutral-300 cursor-not-allowed bg-neutral-50/40"
+                          : isSelected
+                            ? "bg-[#F26722] text-white shadow-md ring-2 ring-[#F26722]/30 cursor-pointer"
+                            : hasSlots
+                              ? "bg-emerald-50 text-emerald-900 border border-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                              : "bg-neutral-50 text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                        }`}
+                    >
+                      <span>{cell.day}</span>
+                      {!isPast && hasSlots && (
+                        <span className={`text-[9px] font-bold leading-none mt-0.5 ${isSelected ? "text-white/90" : "text-emerald-700"}`}>
+                          {daySlots.length} {daySlots.length === 1 ? "slot" : "slots"}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          {/* Active Mode Notice */}
-          <div className="flex items-center gap-2.5 p-3 rounded-2xl border border-orange-200 bg-orange-50/60 text-black text-xs">
-            <div className="p-1.5 rounded-xl text-white bg-[#F26722]">
-              {isOnline ? <Video size={14} /> : <Building2 size={14} />}
+          {/* Slots Section */}
+          <div className="pt-4 border-t-2 border-[var(--color-border-default)]">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm sm:text-base font-bold text-[var(--color-text-strong)] flex items-center gap-2 font-[var(--font-primary)]">
+                <Clock className="text-[var(--color-primary)]" size={17} />
+                <span>
+                  3. Available Slots for {new Date(date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}
+                </span>
+              </h3>
+              {fetchingSlots && (
+                <span className="text-xs text-[var(--color-primary)] font-semibold animate-pulse">
+                  Loading slots...
+                </span>
+              )}
             </div>
-            <div>
-              <p className="font-bold text-black">
-                {isOnline ? "Virtual Zoom Video Consultation" : "In-Person Clinic Appointment"}
-              </p>
-              <p className="text-[11px] text-neutral-600">
-                {isOnline
-                  ? "Conducted online. Instant Zoom link generated upon confirmation."
-                  : "Visit the clinic at the scheduled time. Address details sent to your account."}
-              </p>
-            </div>
+
+            <SlotPicker
+              slots={slots}
+              onBook={handleBook}
+              loading={loading}
+              pendingSlotId={pendingSlotId}
+              appointmentType={appointmentType}
+              fetchingSlots={fetchingSlots}
+            />
           </div>
-        </motion.div>
-      </AnimatePresence>
-
-      {/* Slots Section */}
-      <div className="pt-4 border-t-2 border-[var(--color-border-default)]">
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-sm sm:text-base font-bold text-[var(--color-text-strong)] flex items-center gap-2 font-[var(--font-primary)]">
-            <Clock className="text-[var(--color-primary)]" size={17} />
-            Available Consultation Slots
-          </h3>
-          {fetchingSlots && (
-            <span className="text-xs text-[var(--color-primary)] font-semibold animate-pulse">
-              Finding slots...
-            </span>
-          )}
         </div>
-
-        <SlotPicker
-          slots={slots}
-          onBook={handleBook}
-          loading={loading}
-          pendingSlotId={pendingSlotId}
-          appointmentType={appointmentType}
-          fetchingSlots={fetchingSlots}
-        />
       </div>
     </motion.div>
   );
@@ -1340,6 +1824,34 @@ const BookingForm = ({
 // Complete Practitioner Profile Modal
 // ===============================
 const ExpertProfileModal = ({ nutritionist, onClose, onSelect }) => {
+  const [modalPackages, setModalPackages] = useState([]);
+  const [loadingModalPackages, setLoadingModalPackages] = useState(false);
+  const [buyingModalPkgId, setBuyingModalPkgId] = useState(null);
+
+  useEffect(() => {
+    if (!nutritionist?.id) {
+      setModalPackages([]);
+      return;
+    }
+    let mounted = true;
+    setLoadingModalPackages(true);
+    getPublicNutritionistPackages({ nutritionist_id: nutritionist.id })
+      .then((res) => {
+        if (mounted) {
+          setModalPackages(res.data?.packages || []);
+        }
+      })
+      .catch(() => {
+        if (mounted) setModalPackages([]);
+      })
+      .finally(() => {
+        if (mounted) setLoadingModalPackages(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [nutritionist?.id]);
+
   if (!nutritionist) return null;
   const isExpert = nutritionist.nutritionist_type === "expert" || !nutritionist.nutritionist_name;
   const name = nutritionist.name || nutritionist.nutritionist_name || "Nutritionist";
@@ -1353,6 +1865,47 @@ const ExpertProfileModal = ({ nutritionist, onClose, onSelect }) => {
   const loc = nutritionist.offline_location || "";
   const cityState = [nutritionist.city, nutritionist.state].filter(Boolean).join(", ");
   const photo = nutritionist.profile_photo;
+
+  const handleBuyModalPackage = async (pkg) => {
+    try {
+      setBuyingModalPkgId(pkg.id);
+      const res = await createPackageOrder(pkg.id);
+      const order = res.data || {};
+      if (order.free_activated) {
+        toast.success(`🎉 ${pkg.title} activated! You are now assigned to ${name}.`);
+        onClose();
+        return;
+      }
+      const options = {
+        key: order.key,
+        amount: order.amount,
+        currency: order.currency || "INR",
+        order_id: order.order_id,
+        name: "TrackIntake",
+        description: `${pkg.title} (${pkg.duration_days || 30} Days)`,
+        handler: async (response) => {
+          try {
+            await verifyPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            toast.success(`🎉 ${pkg.title} purchased! You are now assigned to ${name}.`);
+            onClose();
+          } catch (err) {
+            toast.error("Payment completed but verification failed. Please check Billing History.");
+          }
+        },
+        theme: { color: "#F26722" },
+      };
+      const rzp = new window.Razorpay(options);
+      rzp.open();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to initiate package checkout.");
+    } finally {
+      setBuyingModalPkgId(null);
+    }
+  };
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-[var(--font-secondary)]">
@@ -1471,6 +2024,43 @@ const ExpertProfileModal = ({ nutritionist, onClose, onSelect }) => {
               )}
             </div>
           )}
+
+          {/* Care Packages */}
+          <div>
+            <h4 className="font-bold text-black mb-2 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+              <Package size={13} className="text-[#F26722]" /> Care Packages
+            </h4>
+            {loadingModalPackages ? (
+              <p className="text-xs text-neutral-500">Loading packages...</p>
+            ) : modalPackages.length === 0 ? (
+              <p className="text-xs text-neutral-500 italic">No care packages published yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {modalPackages.map((pkg) => (
+                  <div
+                    key={pkg.id}
+                    className="p-3 rounded-xl border border-neutral-200 bg-neutral-50 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-extrabold text-black text-xs">{pkg.title}</p>
+                      <p className="text-[11px] text-neutral-600">
+                        {pkg.duration_days || 30} Days
+                        {pkg.description ? ` • ${pkg.description}` : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={buyingModalPkgId === pkg.id}
+                      onClick={() => handleBuyModalPackage(pkg)}
+                      className="shrink-0 px-3 py-1.5 rounded-lg bg-[#F26722] hover:bg-[#d95616] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {buyingModalPkgId === pkg.id ? "..." : `Buy ₹${Number(pkg.price || 0).toLocaleString("en-IN")}`}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Footer */}

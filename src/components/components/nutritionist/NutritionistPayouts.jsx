@@ -3,7 +3,7 @@ import {
   DollarSign, TrendingUp, Clock, CheckCircle2,
   Calendar, User, Video, Search, RefreshCw,
   AlertCircle, ArrowUpRight, Filter, ChevronLeft, Percent, ShieldCheck,
-  X, RotateCcw, CalendarDays
+  X, RotateCcw, CalendarDays, Package
 } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import { getNutritionistPayouts } from "../../../api/appointmentApi";
@@ -59,6 +59,7 @@ const NutritionistPayouts = () => {
   const [payouts, setPayouts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL"); // ALL | PENDING | PAID
+  const [sourceFilter, setSourceFilter] = useState("ALL"); // ALL | APPOINTMENT | PACKAGE
   const [search, setSearch] = useState("");
 
   // Date Filtering State
@@ -142,6 +143,7 @@ const NutritionistPayouts = () => {
     try {
       const params = {};
       if (statusFilter !== "ALL") params.payout_status = statusFilter;
+      if (sourceFilter !== "ALL") params.source = sourceFilter;
       if (search) params.search = search;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
@@ -159,7 +161,7 @@ const NutritionistPayouts = () => {
 
   useEffect(() => {
     fetchPayouts();
-  }, [statusFilter, startDate, endDate]);
+  }, [statusFilter, sourceFilter, startDate, endDate]);
 
   useEffect(() => {
     const timer = setTimeout(fetchPayouts, 300);
@@ -280,7 +282,7 @@ const NutritionistPayouts = () => {
           <div className="p-4 sm:p-5 rounded-3xl bg-white border-2 border-slate-200 shadow-xs space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Platform Cut ({summary.commission_rate ?? 5}%)
+                Platform Cut ({summary.commission_rate ?? 5}% Appt / {summary.package_commission_rate ?? 10}% Pkg)
               </span>
               <div className="p-2 rounded-xl bg-orange-50 text-orange-600">
                 <Percent size={18} />
@@ -290,35 +292,59 @@ const NutritionistPayouts = () => {
               -₹{Number(summary.platform_commission_total || 0).toLocaleString()}
             </p>
             <p className="text-[11px] text-slate-500 font-medium">
-              Across {summary.total_bookings || 0} online sessions
+              {summary.total_bookings || 0} sessions • {summary.total_packages_sold || 0} packages
             </p>
           </div>
         </div>
 
-        {/* ── Toolbar: Status Tabs, Search & Date Filters ── */}
+        {/* ── Toolbar: Status Tabs, Source Tabs, Search & Date Filters ── */}
         <div className="p-4 sm:p-5 rounded-3xl bg-white border-2 border-slate-200 shadow-xs space-y-3.5">
-          {/* Row 1: Status Tabs & Search Box */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            {/* Status Tabs */}
-            <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200 self-start max-w-full overflow-x-auto no-scrollbar">
-              {[
-                { key: "ALL", label: "All Payouts" },
-                { key: "PENDING", label: "Pending" },
-                { key: "PAID", label: "Completed (Paid)" },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setStatusFilter(tab.key)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    statusFilter === tab.key
-                      ? "bg-orange-500 text-white shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+          {/* Row 1: Status Tabs, Source Tabs & Search Box */}
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Status Tabs */}
+              <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200 self-start max-w-full overflow-x-auto no-scrollbar">
+                {[
+                  { key: "ALL", label: "All Payouts" },
+                  { key: "PENDING", label: "Pending" },
+                  { key: "PAID", label: "Completed (Paid)" },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.key)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      statusFilter === tab.key
+                        ? "bg-orange-500 text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Source Filter Tabs */}
+              <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200 self-start max-w-full overflow-x-auto no-scrollbar">
+                {[
+                  { key: "ALL", label: "All Sources" },
+                  { key: "APPOINTMENT", label: "Consultations" },
+                  { key: "PACKAGE", label: "Care Packages" },
+                ].map((src) => (
+                  <button
+                    key={src.key}
+                    type="button"
+                    onClick={() => setSourceFilter(src.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      sourceFilter === src.key
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {src.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Search Box */}
@@ -455,11 +481,11 @@ const NutritionistPayouts = () => {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-700 uppercase tracking-wider font-extrabold text-[10px]">
-                    <th className="py-3.5 px-4">Appt ID</th>
+                    <th className="py-3.5 px-4">Record ID</th>
                     <th className="py-3.5 px-4">Patient</th>
-                    <th className="py-3.5 px-4">Session Date & Time</th>
-                    <th className="py-3.5 px-4">Mode</th>
-                    <th className="py-3.5 px-4">Booking Fee</th>
+                    <th className="py-3.5 px-4">Date / Details</th>
+                    <th className="py-3.5 px-4">Source / Mode</th>
+                    <th className="py-3.5 px-4">Gross Amount</th>
                     <th className="py-3.5 px-4">Platform Fee Cut</th>
                     <th className="py-3.5 px-4">Net Payout</th>
                     <th className="py-3.5 px-4">Payout Status</th>
@@ -468,17 +494,19 @@ const NutritionistPayouts = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {payouts.map((item) => {
+                    const isPackage = item.source_type === "PACKAGE";
                     const isPending = item.payout_status === "PENDING";
                     const isPaid = item.payout_status === "PAID";
-                    const commRate = item.commission_rate ?? summary.commission_rate ?? 5;
+                    const commRate = item.commission_rate ?? (isPackage ? summary.package_commission_rate : summary.commission_rate) ?? 5;
                     const commAmount = item.commission_amount ?? (item.fee_amount ? Number(((item.fee_amount * commRate) / 100).toFixed(2)) : 0);
+                    const dateVal = item.session_date || item.slot_date || (item.created_at ? item.created_at.slice(0, 10) : "");
                     return (
                       <tr
-                        key={item.id}
+                        key={`${item.source_type || "APPT"}-${item.id}`}
                         className="hover:bg-slate-50/80 transition-colors"
                       >
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
-                          #{item.id}
+                          {isPackage ? `PKG-${item.id}` : `#${item.id}`}
                         </td>
                         <td className="py-3.5 px-4">
                           <p className="font-bold text-slate-900">
@@ -490,14 +518,18 @@ const NutritionistPayouts = () => {
                         </td>
                         <td className="py-3.5 px-4">
                           <p className="font-bold text-slate-900">
-                            {fmtDate(item.session_date)}
+                            {fmtDate(dateVal)}
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            {item.session_time}
+                            {isPackage ? item.package_title || "Care Package" : item.session_time}
                           </p>
                         </td>
                         <td className="py-3.5 px-4">
-                          {item.appointment_type === "VIRTUAL" ? (
+                          {isPackage ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-lg text-[10px]">
+                              <Package size={11} /> Care Package
+                            </span>
+                          ) : item.appointment_type === "VIRTUAL" ? (
                             <span className="inline-flex items-center gap-1 font-bold text-orange-700 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-lg text-[10px]">
                               <Video size={11} /> Virtual
                             </span>

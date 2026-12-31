@@ -26,7 +26,8 @@ import {
   Bot,
   MessageSquare,
   Flame,
-  ArrowUpRight
+  ArrowUpRight,
+  Package
 } from "lucide-react";
 
 const PlansPage = () => {
@@ -37,6 +38,7 @@ const PlansPage = () => {
   const [plans, setPlans] = useState([]);
   const [billingHistory, setBillingHistory] = useState([]);
   const [activeTab, setActiveTab] = useState("plans"); // "plans" | "billing"
+  const [billingFilter, setBillingFilter] = useState("all"); // "all" | "subscription" | "package" | "consultation_fee"
   const [loadingId, setLoadingId] = useState(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [currentSub, setCurrentSub] = useState(null);
@@ -320,6 +322,97 @@ const PlansPage = () => {
           </div>
         </div>
 
+        {/* ── PURCHASED CARE PACKAGES BANNER (Active & Expired) ── */}
+        {(() => {
+          const purchasedPackages = billingHistory.filter(
+            (b) => (b.payment_type === "package" || b.plan_type === "package") && b.status === "success"
+          );
+          if (purchasedPackages.length === 0) return null;
+
+          return (
+            <div className="bg-white rounded-3xl border border-indigo-200/90 shadow-sm p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center shrink-0">
+                    <Package className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
+                      Your Nutritionist Care Packages
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Track your active and expired practitioner care packages and validity dates.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate("/dashboard/appointments")}
+                  className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition cursor-pointer"
+                >
+                  Browse Practitioners →
+                </button>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {purchasedPackages.map((item) => {
+                  const isExpired =
+                    item.package_status === "EXPIRED" ||
+                    (item.end_date && item.remaining_days === 0);
+                  return (
+                    <div
+                      key={`banner-pkg-${item.id}`}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
+                        isExpired
+                          ? "border-rose-200 bg-rose-50/40"
+                          : "border-emerald-200 bg-emerald-50/40"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block">
+                            {item.nutritionist_name || "Clinical Nutritionist"}
+                          </span>
+                          <p className="text-sm font-extrabold text-gray-900 truncate">{item.plan_name}</p>
+                          <p className="text-xs text-gray-600 font-medium mt-0.5">
+                            {item.duration_days || 30} Days • ₹{Number(item.amount || 0).toLocaleString("en-IN")}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                            isExpired
+                              ? "bg-rose-100 text-rose-700 border border-rose-200"
+                              : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                          }`}
+                        >
+                          {isExpired ? "Expired" : `${item.remaining_days ?? 0}d left`}
+                        </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-gray-700">
+                          {item.end_date
+                            ? `${isExpired ? "Expired on" : "Expires on"} ${new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                            : "Active"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate(isExpired ? "/dashboard/appointments" : "/dashboard/messages")}
+                          className={`font-bold cursor-pointer hover:underline ${
+                            isExpired ? "text-rose-700" : "text-emerald-700"
+                          }`}
+                        >
+                          {isExpired ? "Renew" : "Message →"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ── NAVIGATION TABS (Plans vs. Billing History) ── */}
         <div className="flex items-center justify-between border-b border-gray-200">
           <div className="flex gap-4">
@@ -498,22 +591,43 @@ const PlansPage = () => {
         {activeTab === "billing" && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm overflow-hidden">
-              <div className="p-5 sm:p-6 border-b border-gray-100 flex items-center justify-between">
+              <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                     <Receipt className="w-5 h-5 text-orange-500" />
                     Transaction & Billing Records
                   </h3>
-                  <p className="text-xs text-gray-500 mt-0.5">All subscriptions and consultation payments associated with your account.</p>
+                  <p className="text-xs text-gray-500 mt-0.5">All system plans, care packages, and appointment payments associated with your account.</p>
                 </div>
-                <button
-                  onClick={fetchHistory}
-                  disabled={loadingHistory}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center gap-1.5 transition-all"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
-                  Refresh
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { key: "all", label: "All" },
+                    { key: "subscription", label: "System Plans" },
+                    { key: "package", label: "Care Packages" },
+                    { key: "consultation_fee", label: "Appointments" },
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setBillingFilter(f.key)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                        billingFilter === f.key
+                          ? "bg-orange-500 text-white shadow-xs"
+                          : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={fetchHistory}
+                    disabled={loadingHistory}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
+                    Refresh
+                  </button>
+                </div>
               </div>
 
               {loadingHistory ? (
@@ -544,20 +658,55 @@ const PlansPage = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 font-medium">
-                      {billingHistory.map((item) => {
+                      {billingHistory
+                        .filter((item) => {
+                          if (billingFilter === "all") return true;
+                          const isPkg = item.payment_type === "package" || item.plan_type === "package";
+                          const isAppt = item.payment_type === "consultation_fee" || item.plan_type === "consultation";
+                          if (billingFilter === "package") return isPkg;
+                          if (billingFilter === "consultation_fee") return isAppt;
+                          return !isPkg && !isAppt;
+                        })
+                        .map((item) => {
                         const isSuccess = item.status === "success";
                         const isPending = item.status === "pending";
 
                         return (
                           <tr key={item.id} className="hover:bg-gray-50/60 transition-colors">
                             <td className="py-4 px-6 text-gray-900 font-bold flex items-center gap-2">
-                              <div className={`p-1.5 rounded-lg ${item.plan_type === "consultation" || item.payment_type === "consultation_fee" ? "bg-blue-100 text-blue-600" : "bg-orange-100 text-orange-600"}`}>
-                                <CreditCard className="w-4 h-4" />
+                              <div className={`p-1.5 rounded-lg ${
+                                item.payment_type === "package"
+                                  ? "bg-indigo-100 text-indigo-600"
+                                  : item.plan_type === "consultation" || item.payment_type === "consultation_fee"
+                                  ? "bg-blue-100 text-blue-600"
+                                  : "bg-orange-100 text-orange-600"
+                              }`}>
+                                {item.payment_type === "package" ? <Package className="w-4 h-4" /> : <CreditCard className="w-4 h-4" />}
                               </div>
                               <div>
                                 <span>{item.plan_name}</span>
                                 {(item.plan_type === "consultation" || item.payment_type === "consultation_fee") && (
                                   <span className="block text-[10px] text-blue-600 font-semibold font-mono">Consultation Fee</span>
+                                )}
+                                {item.payment_type === "package" && (
+                                  <div className="space-y-0.5 mt-0.5">
+                                    <span className="block text-[10px] text-indigo-600 font-semibold font-mono">
+                                      Care Package • {item.nutritionist_name || "Clinical Nutritionist"} ({item.duration_days || 30}d)
+                                    </span>
+                                    {item.end_date && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                          item.package_status === "EXPIRED" || item.remaining_days === 0
+                                            ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                            : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        }`}
+                                      >
+                                        {item.package_status === "EXPIRED" || item.remaining_days === 0
+                                          ? `Expired on ${new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                                          : `Valid until ${new Date(item.end_date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} (${item.remaining_days}d left)`}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </td>

@@ -177,8 +177,9 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
         errors.confirmPassword = "Passwords do not match. Please re-check.";
       }
     } else if (s === 2) {
-      // Step 2 has optional fields, validate numbers if provided
-      if (yearsOfExperience !== "" && (isNaN(parseInt(yearsOfExperience)) || parseInt(yearsOfExperience) < 0)) {
+      if (yearsOfExperience === "" || yearsOfExperience === null || yearsOfExperience === undefined) {
+        errors.yearsOfExperience = "Please enter your years of experience (enter 0 if fresher).";
+      } else if (isNaN(parseInt(yearsOfExperience)) || parseInt(yearsOfExperience) < 0) {
         errors.yearsOfExperience = "Years of experience cannot be a negative number.";
       }
     } else if (s === 3) {
@@ -366,7 +367,7 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
       if (qualification) formData.append("qualification", qualification);
       if (registrationNumber) formData.append("registration_number", registrationNumber);
       if (issuingAuthority) formData.append("issuing_authority", issuingAuthority);
-      if (yearsOfExperience) formData.append("years_of_experience", parseInt(yearsOfExperience) || 0);
+      if (yearsOfExperience !== "") formData.append("years_of_experience", parseInt(yearsOfExperience, 10) || 0);
       if (currentOrganization) formData.append("current_organization", currentOrganization);
       if (professionalBio) formData.append("professional_bio", professionalBio);
 
@@ -816,7 +817,7 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
                 <div>
                   <label className="block text-xs sm:text-sm font-semibold text-[var(--color-text-strong)] mb-1.5">
-                    Years of Experience <span className="text-xs text-[var(--color-text-muted)] font-normal ml-1">(Optional)</span>
+                    Years of Experience <span className="text-rose-500 ml-0.5">*</span>
                   </label>
                   <input
                     type="number"
@@ -1060,9 +1061,9 @@ const NutritionistRegistrationModal = ({ isOpen, onClose, onSuccess }) => {
               <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-primary-bg-subtle)] border-2 border-[var(--color-border-hover)] flex items-start gap-3">
                 <Info size={18} className="text-[var(--color-primary)] shrink-0 mt-0.5" />
                 <div className="text-xs text-[var(--color-text-strong)] space-y-1">
-                  <p className="font-extrabold">Configure Appointments &amp; Pricing After Signup</p>
+                  <p className="font-extrabold">Configure Appointments, Pricing &amp; Care Packages After Signup</p>
                   <p className="text-[var(--color-text-default)] leading-relaxed">
-                    Once you log in to your Practitioner Portal, visit <strong className="text-[var(--color-text-strong)]">My Profile → Appointment &amp; Pricing Controls</strong> and <strong className="text-[var(--color-text-strong)]">Availability</strong> to set your consultation modes (Online / In-Clinic), session fees, pay-at-clinic policy, and bookable time slots.
+                    Once you log in to your Practitioner Portal, visit <strong className="text-[var(--color-text-strong)]">My Profile → Appointment &amp; Pricing Controls</strong>, <strong className="text-[var(--color-text-strong)]">Personal Care Packages</strong>, and <strong className="text-[var(--color-text-strong)]">Availability</strong> to set your consultation modes (Online / In-Clinic), session fees, custom multi-week/month care packages, and bookable time slots.
                   </p>
                 </div>
               </div>

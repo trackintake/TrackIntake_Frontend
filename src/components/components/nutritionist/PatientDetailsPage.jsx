@@ -36,7 +36,7 @@ import {
 
 // --- [CORRECTED] Complete react-icons/fa imports ---
 import {
-  FaUser, FaEnvelope, FaVenusMars, FaBirthdayCake, FaFileMedicalAlt, FaCheck,
+  FaUser, FaEnvelope, FaPhone, FaVenusMars, FaBirthdayCake, FaFileMedicalAlt, FaCheck,
   FaTimes, FaSave, FaPlus, FaThumbsUp, FaThumbsDown, FaBullseye, FaAllergies,
   FaChevronDown, FaSpinner, FaPencilAlt, FaClock, FaTrashAlt
 } from "react-icons/fa";
@@ -2361,6 +2361,10 @@ const PatientDetailsPage = () => {
             <div className="flex items-center gap-2 font-semibold">
               <FaEnvelope className="text-[var(--color-primary)]" />
               {profile.email}
+            </div>
+            <div className="flex items-center gap-2 font-semibold">
+              <FaPhone className="text-[var(--color-primary)]" />
+              {profile.mobile_number || "Not provided"}
             </div>
             <div className="flex items-center gap-2 capitalize font-semibold">
               <FaVenusMars className="text-[var(--color-primary)]" />

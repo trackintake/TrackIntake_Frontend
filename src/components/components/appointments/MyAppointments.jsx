@@ -189,7 +189,7 @@ const AppointmentCard = ({ a, onCancel, onFeedback, onViewDetails, idx }) => {
               </div>
               <div>
                 <p className="text-[10px] font-black uppercase tracking-wider text-[#F26722]">
-                  {a.appointment_category === "EXPERT" ? "Specialist Expert" : "In-House Nutritionist"}
+                  Clinical Nutritionist
                 </p>
                 <h3 className="font-black text-base text-black font-[var(--font-primary)]">
                   {a.nutritionist_name || "Nutritionist"}
@@ -339,7 +339,11 @@ const AppointmentCard = ({ a, onCancel, onFeedback, onViewDetails, idx }) => {
                 <span className="uppercase tracking-wider text-[11px]">Case Under Specialist Review</span>
               </div>
               <p className="text-xs text-neutral-800 font-medium leading-relaxed bg-neutral-50 p-2.5 rounded-xl border border-neutral-200">
-                Your medical notes have been sent to Dr. {a.nutritionist_name}. You will be notified as soon as your fee quote is ready.
+                Your medical notes have been sent to{" "}
+                {a.appointment_category === "EXPERT" && a.nutritionist_name && a.nutritionist_name !== "Clinical Nutritionist"
+                  ? `Dr. ${a.nutritionist_name}`
+                  : a.nutritionist_name || "your Clinical Nutritionist"}
+                . You will be notified as soon as your fee quote is ready.
               </p>
             </div>
           )}

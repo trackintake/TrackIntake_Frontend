@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import EmojiPicker from 'emoji-picker-react';
 import { useNavigate } from 'react-router-dom';
 import useWebSockets from '../../../api/useWebSockets';
+import { deduplicateAndMergeMessages, useChatScroll, ChatScrollControls } from './chatScrollUtils';
 
 // ✅ --- THIS IS THE KEY IMPORT ---
 // It imports the "remote control" function from the notification component.
@@ -44,62 +45,14 @@ const PulsingDotsLoader = ({ text }) => (
 const getInitials = (name = '') => { const words = name.trim().split(' ').filter(Boolean); if (words.length === 0) return '?'; if (words.length === 1) return words[0][0].toUpperCase(); return (words[0][0] + words[words.length - 1][0]).toUpperCase(); };
 const formatTime = (timestamp) => { if (!timestamp) return ''; return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
 
-const deduplicateAndMergeMessages = (prevMessages, incoming) => {
-    const incomingList = Array.isArray(incoming) ? incoming : (incoming ? [incoming] : []);
-    if (!incomingList.length) return prevMessages;
-
-    let updated = [...prevMessages];
-
-    for (const newMsg of incomingList) {
-        if (!newMsg || (!newMsg.text && !newMsg.message)) continue;
-        const newIdStr = String(newMsg.id ?? '');
-        const newText = (newMsg.text || newMsg.message || '').trim();
-        const newSenderId = String(newMsg.sender_id || newMsg.sender?.id || '');
-
-        const existingIndexById = updated.findIndex(
-            m => m.id && !String(m.id).startsWith('temp_') && String(m.id) === newIdStr
-        );
-
-        if (existingIndexById !== -1) {
-            updated[existingIndexById] = { ...updated[existingIndexById], ...newMsg };
-            continue;
-        }
-
-        const tempIndex = updated.findIndex(
-            m => String(m.id).startsWith('temp_') &&
-                 String(m.sender_id || m.sender?.id || '') === newSenderId &&
-                 (m.text || '').trim() === newText
-        );
-
-        if (tempIndex !== -1) {
-            updated[tempIndex] = { ...newMsg, status: 'sent' };
-        } else {
-            updated.push(newMsg);
-        }
-    }
-
-    const seenIds = new Set();
-    const finalMessages = [];
-    for (const msg of updated) {
-        const idKey = String(msg.id);
-        if (!seenIds.has(idKey)) {
-            seenIds.add(idKey);
-            finalMessages.push(msg);
-        }
-    }
-
-    return finalMessages.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-};
-
 // --- [UI COMPONENT] An individual chat message bubble ---
-const ChatMessage = ({ message, isPatient }) => {
+const ChatMessage = React.memo(({ message, isPatient }) => {
   const messageStatus = message.status;
   return (
     <motion.div 
-      layout 
-      initial={{ opacity: 0, y: 10, scale: 0.95 }} 
-      animate={{ opacity: 1, y: 0, scale: 1 }} 
-      transition={{ duration: 0.3, ease: [0.25, 1, 0.5, 1] }} 
+      initial={{ opacity: 0, y: 6 }} 
+      animate={{ opacity: 1, y: 0 }} 
+      transition={{ duration: 0.18, ease: 'easeOut' }} 
       className={`flex my-2 items-end gap-2 ${isPatient ? 'justify-end' : 'justify-start'}`}
     >
       <div 
@@ -115,7 +68,7 @@ const ChatMessage = ({ message, isPatient }) => {
       </div>
     </motion.div>
   );
-};
+});
 
 // --- [UI COMPONENT] Compact UI for when no nutritionist is assigned (for Popup) ---
 const AwaitingAssignmentUI_PopUp = () => {
@@ -151,7 +104,7 @@ const ChatPopUp = ({ isOpen, onClose }) => {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [awaitingAssignment, setAwaitingAssignment] = useState(false);
   
-  const messagesEndRef = useRef(null);
+  const messagesContainerRef = useRef(null);
   const popupRef = useRef(null);
   const emojiPickerRef = useRef(null);
   const navigate = useNavigate();
@@ -161,12 +114,23 @@ const ChatPopUp = ({ isOpen, onClose }) => {
     if (showEmojiPicker) setShowEmojiPicker(false);
   });
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  const {
+    scrollState,
+    hasUnseenBelow,
+    handleMessagesScroll,
+    scrollToBottom,
+    scrollChatUp,
+    scrollChatDown,
+  } = useChatScroll({
+    containerRef: messagesContainerRef,
+    messages,
+    isLoading: !isOpen || isLoading,
+    currentUserId: user?.id,
+    resetKey: isOpen ? (nutritionist?.id || 'open') : 'closed',
+  });
 
   useEffect(() => {
-    if (!isOpen || !user) {
+    if (!isOpen || !user?.id) {
       setMessages([]); setIsLoading(true); setError(null); setAwaitingAssignment(false); setNutritionist(null);
       return;
     }
@@ -202,21 +166,47 @@ const ChatPopUp = ({ isOpen, onClose }) => {
     };
 
     fetchInitialData();
-  }, [isOpen, user]);
+  }, [isOpen, user?.id]);
 
    const onMessage = useCallback((data) => {
-    if (isOpen && nutritionist && (data.sender_id === nutritionist.id || data.receiver_id === nutritionist.id)) {
+    if (!isOpen || !nutritionist || !data) return;
+    const msgSenderId = String(data.sender_id || data.sender?.id || '');
+    const msgReceiverId = String(data.receiver_id || data.receiver?.id || '');
+    const nutriId = String(nutritionist.id || '');
+    if (msgSenderId === nutriId || msgReceiverId === nutriId) {
       setMessages(prev => deduplicateAndMergeMessages(prev, data));
 
-      if (data.sender_id === nutritionist.id) {
+      if (msgSenderId === nutriId) {
         markMessageAsRead({ sender_id: nutritionist.id });
-        // ✅ --- FIX 2: Tell the notification dropdown to clear itself on real-time messages ---
         clearMessageNotifications();
       }
     }
   }, [isOpen, nutritionist]);
 
   useWebSockets({ onMessage, onReminder: () => {} });
+
+  // Fallback sync polling while popup is open
+  useEffect(() => {
+    if (!isOpen || !nutritionist?.id || !user?.id) return;
+    let isStopped = false;
+    const poll = setInterval(async () => {
+      if (isStopped || !localStorage.getItem('token')) return;
+      try {
+        const res = await getMessages({ partner_id: nutritionist.id });
+        if (isStopped) return;
+        const serverMessages = res?.data?.results || res?.data || [];
+        if (serverMessages.length > 0) {
+          setMessages(prev => deduplicateAndMergeMessages(prev, serverMessages));
+        }
+      } catch {
+        // Silent poll error
+      }
+    }, 3000);
+    return () => {
+      isStopped = true;
+      clearInterval(poll);
+    };
+  }, [isOpen, nutritionist?.id, user?.id]);
     
   const handleSendMessage = async (e) => {
     if (e) e.preventDefault();
@@ -273,14 +263,29 @@ const ChatPopUp = ({ isOpen, onClose }) => {
             <button onClick={onClose} className="ml-auto p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text-strong)] rounded-full hover:bg-[var(--color-bg-interactive-subtle)] transition-colors"><X size={20} /></button>
           </header>
 
-            <main className="flex-1 overflow-y-auto custom-scrollbar" style={{backgroundImage: `radial-gradient(var(--color-border-default) 1px, transparent 1px)`, backgroundSize: '20px 20px', backgroundColor: 'var(--color-bg-app)'}}>
-            {isLoading ? <div className="flex items-center justify-center h-full"><PulsingDotsLoader text="Loading..." /></div>
-            : awaitingAssignment ? <AwaitingAssignmentUI_PopUp />
-            : error ? <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-danger-text)] p-4"><AlertCircle size={40} className="mb-2 opacity-50"/><p className="font-semibold">{error}</p></div>
-            : messages.length > 0 ? messages.map((msg) => (<ChatMessage key={msg.id} message={msg} isPatient={msg.sender_id === user.id} />))
-            : <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]"><MessageSquare size={48} className="mb-3 opacity-30" /><h4 className="font-semibold text-[var(--color-text-strong)]">Start Chatting</h4><p className="text-sm">Send a message to your nutritionist.</p></div>}
-            <div ref={messagesEndRef} />
-          </main>
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+            <main
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+              style={{ overflowAnchor: 'none', backgroundImage: `radial-gradient(var(--color-border-default) 1px, transparent 1px)`, backgroundSize: '20px 20px', backgroundColor: 'var(--color-bg-app)' }}
+              className="flex-1 min-h-0 p-3 overflow-y-auto overscroll-contain custom-scrollbar"
+            >
+              {isLoading ? <div className="flex items-center justify-center h-full"><PulsingDotsLoader text="Loading..." /></div>
+              : awaitingAssignment ? <AwaitingAssignmentUI_PopUp />
+              : error ? <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-danger-text)] p-4"><AlertCircle size={40} className="mb-2 opacity-50"/><p className="font-semibold">{error}</p></div>
+              : messages.length > 0 ? messages.map((msg) => (<ChatMessage key={msg.id} message={msg} isPatient={msg.sender_id === user.id} />))
+              : <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]"><MessageSquare size={48} className="mb-3 opacity-30" /><h4 className="font-semibold text-[var(--color-text-strong)]">Start Chatting</h4><p className="text-sm">Send a message to your nutritionist.</p></div>}
+            </main>
+
+            <ChatScrollControls
+              scrollState={scrollState}
+              hasUnseenBelow={hasUnseenBelow}
+              onScrollUp={scrollChatUp}
+              onScrollDown={scrollChatDown}
+              onScrollToBottom={() => scrollToBottom(true)}
+              compact
+            />
+          </div>
 
            <footer className="p-3 border-t border-[var(--color-border-default)] flex-shrink-0 bg-[var(--color-bg-surface-glass)] backdrop-blur-md">
             <div className="relative">

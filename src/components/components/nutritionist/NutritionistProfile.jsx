@@ -37,6 +37,9 @@ import {
   Camera,
   X,
   ArrowRight,
+  Package,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { NavLink, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -45,6 +48,10 @@ import {
   getNutritionistProfile,
   updateNutritionistProfile,
   changeNutritionistPassword,
+  getNutritionistPackages,
+  createNutritionistPackage,
+  updateNutritionistPackage,
+  deleteNutritionistPackage,
 } from "../../../api/nutritionistApi";
 import BackButton from "./BackButton";
 
@@ -142,6 +149,37 @@ const NutritionistProfile = () => {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
+  // Care Packages State
+  const [packages, setPackages] = useState([]);
+  const [loadingPackages, setLoadingPackages] = useState(false);
+  const [packagesReadOnly, setPackagesReadOnly] = useState(false);
+  const [showPackageModal, setShowPackageModal] = useState(false);
+  const [editingPackage, setEditingPackage] = useState(null);
+  const [savingPackage, setSavingPackage] = useState(false);
+  const [deletingPkgId, setDeletingPkgId] = useState(null);
+  const [packageForm, setPackageForm] = useState({
+    title: "",
+    duration_value: 1,
+    duration_unit: "months",
+    price: "",
+    description: "",
+    features_text: "",
+    is_active: true,
+  });
+
+  const fetchPackages = async () => {
+    try {
+      setLoadingPackages(true);
+      const res = await getNutritionistPackages();
+      setPackages(res.data?.packages || []);
+      setPackagesReadOnly(Boolean(res.data?.is_readonly));
+    } catch (err) {
+      console.error("Failed to fetch care packages:", err);
+    } finally {
+      setLoadingPackages(false);
+    }
+  };
+
   // Fetch nutritionist profile
   const fetchProfile = async () => {
     try {
@@ -207,12 +245,14 @@ const NutritionistProfile = () => {
 
   useEffect(() => {
     fetchProfile();
+    fetchPackages();
   }, [authUser]);
 
-  // Support deep-linking from Setup Checklist (?edit=pricing or #pricing-section)
+  // Support deep-linking from Setup Checklist (?edit=pricing or #pricing-section or ?section=packages)
   useEffect(() => {
     if (loading || !profileData) return;
     const editParam = searchParams.get("edit");
+    const sectionParam = searchParams.get("section");
     if (editParam === "pricing" || window.location.hash === "#pricing-section") {
       if (editParam === "pricing") {
         setIsEditingAppointment(true);
@@ -221,8 +261,117 @@ const NutritionistProfile = () => {
         const el = document.getElementById("pricing-section");
         if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 120);
+    } else if (sectionParam === "packages" || window.location.hash === "#packages-section") {
+      setTimeout(() => {
+        const el = document.getElementById("packages-section");
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
     }
   }, [loading, profileData, searchParams]);
+
+  const openCreatePackageModal = () => {
+    setEditingPackage(null);
+    setPackageForm({
+      title: "",
+      duration_value: 1,
+      duration_unit: "months",
+      price: "",
+      description: "",
+      features_text: "",
+      is_active: true,
+    });
+    setShowPackageModal(true);
+  };
+
+  const openEditPackageModal = (pkg) => {
+    setEditingPackage(pkg);
+    const days = Number(pkg.duration_days || 30);
+    const unit = days % 30 === 0 ? "months" : days % 7 === 0 ? "weeks" : "days";
+    const val = unit === "months" ? days / 30 : unit === "weeks" ? days / 7 : days;
+    setPackageForm({
+      title: pkg.title || "",
+      duration_value: val,
+      duration_unit: unit,
+      price: pkg.price ?? "",
+      description: pkg.description || "",
+      features_text: Array.isArray(pkg.features) ? pkg.features.join("\n") : "",
+      is_active: pkg.is_active !== false,
+    });
+    setShowPackageModal(true);
+  };
+
+  const handleSavePackage = async (e) => {
+    e.preventDefault();
+    if (!packageForm.title.trim()) {
+      toast.error("Please enter a package title.");
+      return;
+    }
+    if (packageForm.price === "" || Number(packageForm.price) < 0) {
+      toast.error("Please enter a valid package price.");
+      return;
+    }
+    setSavingPackage(true);
+    try {
+      const features = packageForm.features_text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const val = Math.max(1, Number(packageForm.duration_value) || 1);
+      const multiplier =
+        packageForm.duration_unit === "months"
+          ? 30
+          : packageForm.duration_unit === "weeks"
+          ? 7
+          : 1;
+      const payload = {
+        title: packageForm.title.trim(),
+        duration_days: val * multiplier,
+        price: Number(packageForm.price),
+        description: packageForm.description.trim(),
+        features,
+        is_active: Boolean(packageForm.is_active),
+      };
+      if (editingPackage) {
+        await updateNutritionistPackage(editingPackage.id, payload);
+        toast.success("Care package updated!");
+      } else {
+        await createNutritionistPackage(payload);
+        toast.success("Care package created!");
+      }
+      setShowPackageModal(false);
+      fetchPackages();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to save care package.");
+    } finally {
+      setSavingPackage(false);
+    }
+  };
+
+  const handleTogglePackageActive = async (pkg) => {
+    try {
+      await updateNutritionistPackage(pkg.id, { is_active: !pkg.is_active });
+      toast.success(`Package ${!pkg.is_active ? "activated" : "paused"}`);
+      fetchPackages();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to update package status.");
+    }
+  };
+
+  const handleDeletePackage = async (pkgId) => {
+    if (!window.confirm("Delete this care package? Existing buyers keep their records, and new patients won't see it.")) {
+      return;
+    }
+    setDeletingPkgId(pkgId);
+    try {
+      await deleteNutritionistPackage(pkgId);
+      toast.success("Care package removed.");
+      fetchPackages();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to delete care package.");
+    } finally {
+      setDeletingPkgId(null);
+    }
+  };
 
   // Handle Basic Info Save
   const handleBasicSubmit = async (e) => {
@@ -1572,6 +1721,170 @@ const NutritionistProfile = () => {
               </form>
             )}
           </motion.div>
+
+          {/* Card 5: Personal Care Packages */}
+          <motion.div
+            id="packages-section"
+            initial={{ opacity: 0, y: 15 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.25 }}
+            className="bg-[var(--color-bg-surface)] rounded-2xl border border-[var(--color-border-default)] shadow-sm p-6 sm:p-8 scroll-mt-24"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-[var(--color-border-default)]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                  <Package size={20} />
+                </div>
+                <div>
+                  <h2 className="text-lg font-extrabold text-[var(--color-text-strong)]">
+                    {packagesReadOnly ? "In-House Care Packages" : "Personal Care Packages"}
+                  </h2>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    {packagesReadOnly
+                      ? "Static care packages assigned to In-House practitioners (managed by Admin)."
+                      : "Create multi-week or monthly coaching packages patients can buy to get assigned to you."}
+                  </p>
+                </div>
+              </div>
+
+              {!packagesReadOnly && (
+                <button
+                  type="button"
+                  onClick={openCreatePackageModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
+                >
+                  <Plus size={14} />
+                  <span>Create Package</span>
+                </button>
+              )}
+            </div>
+
+            {packagesReadOnly && (
+              <div className="mb-5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/30 flex items-start gap-2.5">
+                <Lock size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-[var(--color-text-default)] leading-relaxed">
+                  <span className="font-bold text-[var(--color-text-strong)]">Admin-Managed Static Packages:</span>{" "}
+                  As an In-House Nutritionist, your care packages and pricing are centrally configured by the TrackIntake Admin Team.
+                </div>
+              </div>
+            )}
+
+            {loadingPackages ? (
+              <div className="py-8 flex justify-center">
+                <PulsingDotsLoader text="Loading Care Packages..." />
+              </div>
+            ) : packages.length === 0 ? (
+              <div className="py-10 px-4 text-center rounded-2xl border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-app)]">
+                <Package size={28} className="mx-auto text-[var(--color-text-muted)] mb-2" />
+                <p className="text-sm font-bold text-[var(--color-text-strong)]">
+                  {packagesReadOnly ? "No static In-House packages configured yet" : "No Care Packages Created Yet"}
+                </p>
+                <p className="text-xs text-[var(--color-text-muted)] mt-1 max-w-md mx-auto">
+                  {packagesReadOnly
+                    ? "TrackIntake Admin can add static In-House packages from the Admin Settings panel."
+                    : "Create your first package (e.g., 1 Month Transformation Plan — ₹8,000) so patients can subscribe and get assigned to you automatically."}
+                </p>
+                {!packagesReadOnly && (
+                  <button
+                    type="button"
+                    onClick={openCreatePackageModal}
+                    className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--color-primary)] text-white text-xs font-bold cursor-pointer hover:bg-[var(--color-primary-hover)] transition-all"
+                  >
+                    <Plus size={14} /> Create First Package
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {packages.map((pkg) => (
+                  <div
+                    key={pkg.id}
+                    className={`rounded-2xl border p-4 transition-all ${
+                      pkg.is_active
+                        ? "border-[var(--color-border-default)] bg-[var(--color-bg-app)] hover:border-[var(--color-primary)]/40"
+                        : "border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-app)]/60 opacity-75"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-sm font-extrabold text-[var(--color-text-strong)]">{pkg.title}</h3>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              pkg.is_active
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : "bg-slate-500/15 text-[var(--color-text-muted)]"
+                            }`}
+                          >
+                            {pkg.is_active ? "Active" : "Paused"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-[var(--color-text-muted)] mt-0.5">
+                          Duration: {pkg.duration_days || 30} Days
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-lg font-black text-[var(--color-primary)]">
+                          ₹{Number(pkg.price || 0).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {pkg.description && (
+                      <p className="text-xs text-[var(--color-text-default)] leading-relaxed mb-3 line-clamp-2">
+                        {pkg.description}
+                      </p>
+                    )}
+
+                    {Array.isArray(pkg.features) && pkg.features.length > 0 && (
+                      <ul className="space-y-1 mb-3">
+                        {pkg.features.slice(0, 4).map((feat, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5 text-[11px] text-[var(--color-text-default)]">
+                            <CheckCircle2 size={12} className="text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{feat}</span>
+                          </li>
+                        ))}
+                        {pkg.features.length > 4 && (
+                          <li className="text-[10px] font-semibold text-[var(--color-text-muted)] pl-4">
+                            +{pkg.features.length - 4} more included
+                          </li>
+                        )}
+                      </ul>
+                    )}
+
+                    {!packagesReadOnly && (
+                      <div className="pt-3 border-t border-[var(--color-border-default)] flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePackageActive(pkg)}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-default)] hover:bg-[var(--color-bg-surface)] cursor-pointer transition-all"
+                        >
+                          {pkg.is_active ? "Pause" : "Activate"}
+                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditPackageModal(pkg)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[var(--color-primary)]/10 text-[var(--color-primary)] hover:bg-[var(--color-primary)]/20 cursor-pointer transition-all"
+                          >
+                            <Edit3 size={12} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingPkgId === pkg.id}
+                            onClick={() => handleDeletePackage(pkg.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 cursor-pointer transition-all disabled:opacity-50"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </motion.div>
         </div>
 
         {/* Right Column: Verification Documents & Security (5 Columns) */}
@@ -1769,6 +2082,152 @@ const NutritionistProfile = () => {
           </motion.div>
         </div>
       </div>
+
+      {/* Create / Edit Care Package Popup Modal */}
+      <AnimatePresence>
+        {showPackageModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="w-full max-w-lg rounded-2xl bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] shadow-2xl overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-[var(--color-border-default)] flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                    <Package size={18} />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-[var(--color-text-strong)]">
+                      {editingPackage ? "Edit Care Package" : "Create Care Package"}
+                    </h3>
+                    <p className="text-[11px] text-[var(--color-text-muted)]">
+                      Patients buying this package are automatically assigned to your care list.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPackageModal(false)}
+                  className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-app)] cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSavePackage} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[var(--color-text-strong)]">Package Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={packageForm.title}
+                    onChange={(e) => setPackageForm({ ...packageForm, title: e.target.value })}
+                    placeholder="e.g. 1 Month Weight Transformation Program"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] outline-none focus:ring-2 focus:ring-[var(--color-primary)]/30"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-[var(--color-text-strong)]">Duration *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={packageForm.duration_value}
+                      onChange={(e) => setPackageForm({ ...packageForm, duration_value: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] outline-none focus:ring-2 focus:ring-[var(--color-primary)]/30"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-[var(--color-text-strong)]">Unit *</label>
+                    <select
+                      value={packageForm.duration_unit}
+                      onChange={(e) => setPackageForm({ ...packageForm, duration_unit: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] outline-none focus:ring-2 focus:ring-[var(--color-primary)]/30"
+                    >
+                      <option value="days">Days</option>
+                      <option value="weeks">Weeks</option>
+                      <option value="months">Months</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-[var(--color-text-strong)]">Price (₹) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      required
+                      value={packageForm.price}
+                      onChange={(e) => setPackageForm({ ...packageForm, price: e.target.value })}
+                      placeholder="e.g. 8000"
+                      className="w-full px-3 py-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] outline-none focus:ring-2 focus:ring-[var(--color-primary)]/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[var(--color-text-strong)]">Description</label>
+                  <textarea
+                    rows={2}
+                    value={packageForm.description}
+                    onChange={(e) => setPackageForm({ ...packageForm, description: e.target.value })}
+                    placeholder="Briefly describe who this package is for and what outcomes to expect..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] outline-none focus:ring-2 focus:ring-[var(--color-primary)]/30"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[var(--color-text-strong)]">Included Features (one per line)</label>
+                  <textarea
+                    rows={4}
+                    value={packageForm.features_text}
+                    onChange={(e) => setPackageForm({ ...packageForm, features_text: e.target.value })}
+                    placeholder={"Weekly 1-on-1 check-in call\nCustomized Indian meal plan\nDaily WhatsApp/Chat support\nGrocery & recipe guide"}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-app)] text-xs text-[var(--color-text-strong)] outline-none focus:ring-2 focus:ring-[var(--color-primary)]/30"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2.5 cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={packageForm.is_active}
+                    onChange={(e) => setPackageForm({ ...packageForm, is_active: e.target.checked })}
+                    className="w-4 h-4 rounded accent-[var(--color-primary)]"
+                  />
+                  <span className="text-xs font-semibold text-[var(--color-text-strong)]">
+                    Active &amp; visible for patients to purchase
+                  </span>
+                </label>
+
+                <div className="pt-3 border-t border-[var(--color-border-default)] flex items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPackageModal(false)}
+                    className="px-4 py-2 rounded-xl border border-[var(--color-border-default)] text-xs font-bold text-[var(--color-text-default)] hover:bg-[var(--color-bg-app)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPackage}
+                    className="px-5 py-2 rounded-xl bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {savingPackage ? "Saving..." : editingPackage ? "Update Package" : "Create Package"}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

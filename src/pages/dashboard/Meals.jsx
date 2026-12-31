@@ -501,9 +501,10 @@ const Meals = () => {
             statusTag = "Past Approved";
           }
 
+          const doctorAuthor = plan.reviewer_full_name ? ` · By ${plan.reviewer_full_name}` : "";
           const label = isCurrentActive
-            ? `⭐ ${dateRangeStr} (${durationDays}-Day) · Current Active`
-            : `${dateRangeStr} (${durationDays}-Day) · ${statusTag}`;
+            ? `⭐ ${dateRangeStr} (${durationDays}-Day) · Current Active${doctorAuthor}`
+            : `${dateRangeStr} (${durationDays}-Day) · ${statusTag}${doctorAuthor}`;
 
           return {
             ...plan,
@@ -695,11 +696,18 @@ if (allPlans.length === 0 || !dietData) {
               >
                 Your Diet Plan
               </h1>
-              <p className="text-lg mt-2">
-                {dietData.for_week_starting ? `Week starting ` : ""}
-                <span className="font-bold text-[var(--color-primary)]">
-                  {formatDate(dietData.for_week_starting)}
+              <p className="text-lg mt-2 flex flex-wrap items-center gap-2.5">
+                <span>
+                  {dietData.for_week_starting ? `Week starting ` : ""}
+                  <span className="font-bold text-[var(--color-primary)]">
+                    {formatDate(dietData.for_week_starting)}
+                  </span>
                 </span>
+                {dietData.reviewer_full_name && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[var(--color-primary)]/10 text-[var(--color-primary)] border border-[var(--color-primary)]/25">
+                    Prepared by {dietData.reviewer_full_name}
+                  </span>
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">

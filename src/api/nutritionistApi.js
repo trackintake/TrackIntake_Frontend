@@ -217,5 +217,28 @@ export const getPatientWaterLogs = (patientId, params = {}) => {
   });
 };
 
+// Nutritionist Care Packages API calls
+export const getNutritionistPackages = () =>
+  axiosInstance.get('/nutritionist/packages/');
+
+export const createNutritionistPackage = (data) =>
+  axiosInstance.post('/nutritionist/packages/', data);
+
+export const updateNutritionistPackage = (packageId, data) =>
+  axiosInstance.patch(`/nutritionist/packages/${packageId}/`, data);
+
+export const deleteNutritionistPackage = (packageId) =>
+  axiosInstance.delete(`/nutritionist/packages/${packageId}/`);
+
+export const getNutritionistPackageBuyers = (params = {}) =>
+  axiosInstance.get('/nutritionist/package-buyers/', { params });
+
+export const getPublicNutritionistPackages = (params = {}) =>
+  axiosInstance.get('/nutritionist/public-packages/', { params });
+
+export const createPackageOrder = (packageId) =>
+  axiosInstance.post(`/nutritionist/packages/${packageId}/create-order/`);
+
+
 
 
