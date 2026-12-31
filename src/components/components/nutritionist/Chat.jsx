@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, Send, Smile, ArrowLeft, MessagesSquare, Inbox, AlertCircle, ArrowDown } from 'lucide-react';
+import { Search, Send, Smile, ArrowLeft, MessagesSquare, Inbox, AlertCircle } from 'lucide-react';
 import { getMessages, sendMessage, getAssignedPatients, markMessageAsRead } from '../../../api/nutritionistApi';
 import NutriNavbar from './NutriNavbar';
 import BackButton from './BackButton';
@@ -10,6 +10,7 @@ import toast from 'react-hot-toast';
 import EmojiPicker from 'emoji-picker-react';
 import useWebSockets from '../../../api/useWebSockets';
 import { clearNotificationsFromSender } from './NutriNavbar';
+import { deduplicateAndMergeMessages, useChatScroll, ChatScrollControls } from '../messages/chatScrollUtils';
 
 // --- HELPER COMPONENTS (UNCHANGED) ---
 const useDebounce = (value, delay) => {
@@ -57,8 +58,8 @@ const InitialsAvatar = ({ name, size = 'md' }) => {
     const sizeStyles = { md: 'w-12 h-12 text-lg', sm: 'w-10 h-10 text-md' };
     return <div className={`rounded-full flex items-center justify-center flex-shrink-0 font-bold text-white shadow-inner ${sizeStyles[size]}`} style={{ backgroundColor: getColorForName(name) }} aria-label={name}>{getInitials(name)}</div>;
 };
-const UserListItem = ({ user, isActive, onClick }) => (
-    <motion.li variants={listItemVariants} onClick={onClick} layout className={`group flex items-center p-3 cursor-pointer transition-all duration-300 ease-in-out border-l-4 ${isActive ? 'bg-[var(--color-bg-surface-alt)] border-[var(--color-primary)]' : 'border-transparent hover:bg-[var(--color-bg-interactive-subtle)] hover:border-[var(--color-primary)]/50'}`}>
+const UserListItem = React.memo(({ user, isActive, onClick }) => (
+    <motion.li variants={listItemVariants} onClick={onClick} className={`group flex items-center p-3 cursor-pointer transition-all duration-300 ease-in-out border-l-4 ${isActive ? 'bg-[var(--color-bg-surface-alt)] border-[var(--color-primary)]' : 'border-transparent hover:bg-[var(--color-bg-interactive-subtle)] hover:border-[var(--color-primary)]/50'}`}>
         <motion.div whileHover={{ scale: 1.1 }} className="relative mr-4 flex-shrink-0"><InitialsAvatar name={user.name} size="md" /></motion.div>
         <div className="flex-1 overflow-hidden">
             <div className="flex justify-between items-center"><h3 className="font-bold font-primary text-md text-[var(--color-text-strong)] truncate">{user.name}</h3>{user.timestamp && <span className="text-xs text-[var(--color-text-muted)] flex-shrink-0 ml-2">{user.timestamp}</span>}</div>
@@ -68,9 +69,9 @@ const UserListItem = ({ user, isActive, onClick }) => (
             </div>
         </div>
     </motion.li>
-);
-const ChatMessage = ({ message, isNutritionist, onRetry }) => (
-    <motion.div initial={{ opacity: 0, y: 15, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} layout className={`flex my-2 items-end gap-2 ${isNutritionist ? 'justify-end' : 'justify-start'}`}>
+));
+const ChatMessage = React.memo(({ message, isNutritionist, onRetry }) => (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }} className={`flex my-2 items-end gap-2 ${isNutritionist ? 'justify-end' : 'justify-start'}`}>
         <div className={`px-4 py-2.5 rounded-2xl max-w-[85%] sm:max-w-lg lg:max-w-xl shadow-sm font-[var(--font-secondary)] transition-opacity duration-300 ${isNutritionist ? 'bg-[var(--color-primary)] text-[var(--color-text-on-primary)] rounded-br-none font-medium' : 'bg-[var(--color-bg-surface)] text-[var(--color-text-strong)] rounded-bl-none border-2 border-[var(--color-border-default)]'} ${message.status === 'sending' ? 'opacity-60' : 'opacity-100'}`}>
             <p className="break-words text-xs sm:text-sm whitespace-pre-wrap">{message.text}</p>
             <div className="flex items-center justify-end gap-2 mt-1">
@@ -96,53 +97,24 @@ const ChatMessage = ({ message, isNutritionist, onRetry }) => (
             </div>
         </div>
     </motion.div>
-);
+));
 
-const deduplicateAndMergeMessages = (prevMessages, incoming) => {
-    const incomingList = Array.isArray(incoming) ? incoming : (incoming ? [incoming] : []);
-    if (!incomingList.length) return prevMessages;
-
-    let updated = [...prevMessages];
-
-    for (const newMsg of incomingList) {
-        if (!newMsg || (!newMsg.text && !newMsg.message)) continue;
-        const newIdStr = String(newMsg.id ?? '');
-        const newText = (newMsg.text || newMsg.message || '').trim();
-        const newSenderId = String(newMsg.sender_id || newMsg.sender?.id || '');
-
-        const existingIndexById = updated.findIndex(
-            m => m.id && !String(m.id).startsWith('temp_') && String(m.id) === newIdStr
-        );
-
-        if (existingIndexById !== -1) {
-            updated[existingIndexById] = { ...updated[existingIndexById], ...newMsg };
-            continue;
-        }
-
-        const tempIndex = updated.findIndex(
-            m => String(m.id).startsWith('temp_') &&
-                 String(m.sender_id || m.sender?.id || '') === newSenderId &&
-                 (m.text || '').trim() === newText
-        );
-
-        if (tempIndex !== -1) {
-            updated[tempIndex] = { ...newMsg, status: 'sent' };
-        } else {
-            updated.push(newMsg);
+const arePatientListsEqual = (prevList, nextList) => {
+    if (prevList.length !== nextList.length) return false;
+    for (let i = 0; i < prevList.length; i++) {
+        const a = prevList[i];
+        const b = nextList[i];
+        if (
+            String(a.id) !== String(b.id) ||
+            a.name !== b.name ||
+            a.lastMessage !== b.lastMessage ||
+            a.timestamp !== b.timestamp ||
+            Number(a.unreadCount || 0) !== Number(b.unreadCount || 0)
+        ) {
+            return false;
         }
     }
-
-    const seenIds = new Set();
-    const finalMessages = [];
-    for (const msg of updated) {
-        const idKey = String(msg.id);
-        if (!seenIds.has(idKey)) {
-            seenIds.add(idKey);
-            finalMessages.push(msg);
-        }
-    }
-
-    return finalMessages.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    return true;
 };
 
 // --- CHAT WINDOW SUB-COMPONENT ---
@@ -153,36 +125,23 @@ const ChatWindow = ({ user, nutritionistId, onNewMessageSent, onChatClose }) => 
     const [isLoading, setIsLoading] = useState(true);
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const messagesContainerRef = useRef(null);
-    const messagesEndRef = useRef(null);
-    const isNearBottomRef = useRef(true);
-    const hasInitialScrolledRef = useRef(false);
-    const prevMessageCountRef = useRef(0);
-    const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-    const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
     const emojiPickerRef = useRef(null);
     const [isListening, setIsListening] = useState(false);
 
-    const scrollToBottom = useCallback((smooth = true) => {
-        const el = messagesContainerRef.current;
-        if (!el) return;
-        el.scrollTo({
-            top: el.scrollHeight,
-            behavior: smooth ? 'smooth' : 'auto',
-        });
-        isNearBottomRef.current = true;
-        setShowScrollToBottom(false);
-        setHasUnseenBelow(false);
-    }, []);
-
-    const handleMessagesScroll = useCallback(() => {
-        const el = messagesContainerRef.current;
-        if (!el) return;
-        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-        const nearBottom = distanceFromBottom < 120;
-        isNearBottomRef.current = nearBottom;
-        setShowScrollToBottom(!nearBottom && el.scrollHeight > el.clientHeight + 40);
-        if (nearBottom) setHasUnseenBelow(false);
-    }, []);
+    const {
+        scrollState,
+        hasUnseenBelow,
+        handleMessagesScroll,
+        scrollToBottom,
+        scrollChatUp,
+        scrollChatDown,
+    } = useChatScroll({
+        containerRef: messagesContainerRef,
+        messages,
+        isLoading,
+        currentUserId: nutritionistId,
+        resetKey: user?.id,
+    });
 
     // 🎤 Voice input
     const recognitionRef = useRef(null);
@@ -281,31 +240,7 @@ const ChatWindow = ({ user, nutritionistId, onNewMessageSent, onChatClose }) => 
             }
         };
         fetchAndFilterMessages();
-    }, [user.id, nutritionistId]); // Depend on both user and nutritionist IDs
-
-    useEffect(() => {
-        if (isLoading) return;
-        const prevCount = prevMessageCountRef.current;
-        const currCount = messages.length;
-        prevMessageCountRef.current = currCount;
-
-        if (!hasInitialScrolledRef.current && currCount > 0) {
-            hasInitialScrolledRef.current = true;
-            requestAnimationFrame(() => scrollToBottom(false));
-            return;
-        }
-
-        if (currCount > prevCount) {
-            const latestMsg = messages[currCount - 1];
-            const sentByMe = nutritionistId && String(latestMsg?.sender_id) === String(nutritionistId);
-            if (sentByMe || isNearBottomRef.current) {
-                requestAnimationFrame(() => scrollToBottom(true));
-            } else {
-                setHasUnseenBelow(true);
-                setShowScrollToBottom(true);
-            }
-        }
-    }, [messages, isLoading, nutritionistId, scrollToBottom]);
+    }, [user.id, nutritionistId]);
 
     // Fallback sync polling to ensure 100% reliable real-time delivery for active chat
     useEffect(() => {
@@ -394,31 +329,31 @@ const ChatWindow = ({ user, nutritionistId, onNewMessageSent, onChatClose }) => 
                     </div>
                 </div>
             </header>
-            <div
-                ref={messagesContainerRef}
-                onScroll={handleMessagesScroll}
-                className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto custom-scrollbar"
-            >
-                {isLoading ? <PulsingDotsLoader text="Loading Messages..." /> : messages.length > 0 ? messages.map(msg => <ChatMessage key={msg.id} message={msg} isNutritionist={String(msg.sender_id) === String(nutritionistId)} onRetry={handleRetry} />) : (
-                    <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]">
-                        <MessagesSquare size={56} className="mb-4 opacity-30" />
-                        <h4 className="text-lg font-semibold font-primary text-[var(--color-text-strong)]">Start the Conversation</h4>
-                        <p className="font-secondary">Send the first message to get things started with {user.name}.</p>
-                    </div>
-                )}
-                <div ref={messagesEndRef} />
-            </div>
-            {showScrollToBottom && (
-                <button
-                    type="button"
-                    onClick={() => scrollToBottom(true)}
-                    className="absolute right-6 bottom-24 z-20 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--color-primary)] text-white text-xs font-bold shadow-lg hover:bg-[var(--color-primary-hover)] transition-all cursor-pointer"
+            <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div
+                    ref={messagesContainerRef}
+                    onScroll={handleMessagesScroll}
+                    style={{ overflowAnchor: 'none' }}
+                    className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto overscroll-contain custom-scrollbar"
                 >
-                    <ArrowDown size={14} />
-                    <span>{hasUnseenBelow ? "New messages" : "Latest"}</span>
-                </button>
-            )}
+                    {isLoading ? <PulsingDotsLoader text="Loading Messages..." /> : messages.length > 0 ? messages.map(msg => <ChatMessage key={msg.id} message={msg} isNutritionist={String(msg.sender_id) === String(nutritionistId)} onRetry={handleRetry} />) : (
+                        <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]">
+                            <MessagesSquare size={56} className="mb-4 opacity-30" />
+                            <h4 className="text-lg font-semibold font-primary text-[var(--color-text-strong)]">Start the Conversation</h4>
+                            <p className="font-secondary">Send the first message to get things started with {user.name}.</p>
+                        </div>
+                    )}
+                </div>
+                <ChatScrollControls
+                    scrollState={scrollState}
+                    hasUnseenBelow={hasUnseenBelow}
+                    onScrollUp={scrollChatUp}
+                    onScrollDown={scrollChatDown}
+                    onScrollToBottom={() => scrollToBottom(true)}
+                />
+            </div>
             <footer className="p-4 bg-[var(--color-bg-surface)] border-t border-[var(--color-border-default)] flex-shrink-0">
+                <div className="relative">
                     <AnimatePresence>{showEmojiPicker && <motion.div ref={emojiPickerRef} initial={{ opacity: 0, scale: 0.9, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.9, y: 10 }} className="absolute bottom-full mb-2 max-w-[calc(100vw-2rem)] overflow-hidden z-30"><EmojiPicker onEmojiClick={(emoji) => setNewMessage(p => p + emoji.emoji)} height={360} width={Math.min(320, typeof window !== 'undefined' ? window.innerWidth - 32 : 320)} lazyLoadEmojis /></motion.div>}</AnimatePresence>
                     <form onSubmit={handleSendMessage} className="flex items-center bg-[var(--color-bg-interactive-subtle)] rounded-xl px-2 py-1.5 shadow-inner">
                         <button type="button" onClick={() => setShowEmojiPicker(p => !p)} className="p-3 text-[var(--color-text-muted)] hover:text-[var(--color-primary)] transition-colors rounded-full hover:bg-white"><Smile size={22} /></button>
@@ -468,6 +403,7 @@ const ChatWindow = ({ user, nutritionistId, onNewMessageSent, onChatClose }) => 
                         </div>
                         <motion.button whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }} type="submit" className="p-3 text-white bg-[var(--color-primary)] rounded-lg shadow-md hover:bg-[var(--color-primary-hover)] transition-colors disabled:bg-opacity-50" disabled={!newMessage.trim()}><Send size={20} /></motion.button>
                     </form>
+                </div>
             </footer>
         </>
     );
@@ -553,7 +489,8 @@ const Chat = () => {
                         rawTimestamp: lastMsg ? new Date(lastMsg.timestamp) : new Date(0)
                     };
                 });
-                setPatients(enrichedPatients.sort((a, b) => new Date(b.rawTimestamp) - new Date(a.rawTimestamp)));
+                const sortedPatients = enrichedPatients.sort((a, b) => new Date(b.rawTimestamp) - new Date(a.rawTimestamp));
+                setPatients(prev => arePatientListsEqual(prev, sortedPatients) ? prev : sortedPatients);
             } catch (err) {
                 if (!isBackground) setError("Could not load conversations.");
             } finally {
@@ -586,11 +523,22 @@ const Chat = () => {
         }
     }, [location.state, patients, activeUser, navigate]);
 
+    const handleActiveNewMessageSent = useCallback((text) => {
+        if (!activeUser?.id || !NUTRITIONIST_ID) return;
+        handleListUpdate({
+            sender_id: NUTRITIONIST_ID,
+            receiver_id: activeUser.id,
+            text,
+            timestamp: new Date().toISOString(),
+            is_read: true,
+        });
+    }, [NUTRITIONIST_ID, activeUser?.id, handleListUpdate]);
+
     if (loading || isPageLoading) return <div className="flex items-center justify-center h-screen"><PulsingDotsLoader text="Loading Conversations..." /></div>;
     if (error) return <div className="flex items-center justify-center h-screen text-red-500">{error}</div>;
 
     return (
-        <div className="flex flex-col h-[calc(100dvh-65px)] bg-[var(--color-bg-app)] font-[var(--font-primary)]">
+        <div className="flex flex-col h-[calc(100dvh-72px)] min-h-[480px] bg-[var(--color-bg-app)] font-[var(--font-primary)] overflow-hidden">
             <div className="flex flex-1 min-h-0 overflow-hidden relative">
                 <aside className={`w-full min-h-0 flex-shrink-0 flex flex-col bg-[var(--color-bg-surface)] border-r border-[var(--color-border-default)] transition-transform duration-300 ease-in-out md:w-1/3 md:relative md:translate-x-0 lg:w-1/4 ${isChatVisible ? '-translate-x-full absolute inset-y-0 left-0' : 'translate-x-0 relative'}`}>
                     <header className="p-4 border-b border-[var(--color-border-default)] flex-shrink-0 space-y-3">
@@ -603,12 +551,12 @@ const Chat = () => {
                             <input type="text" placeholder="Search by name..." className="w-full py-2.5 pl-12 pr-10 border-2 bg-[var(--color-bg-app)] border-[var(--color-border-default)] rounded-xl" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
                         </div>
                     </header>
-                    <div className="flex-1 overflow-y-auto custom-scrollbar">
+                    <div className="flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
                         <AnimatePresence mode="wait">{patients.length > 0 ? <motion.ul key="patient-list" variants={listContainerVariants} initial="hidden" animate="visible">{patients.map(p => <UserListItem key={p.id} user={p} isActive={activeUser?.id === p.id} onClick={() => handleUserSelect(p)} />)}</motion.ul> : <div className="flex flex-col items-center justify-center h-full text-center p-4"><Inbox size={44} className="mb-3 text-[var(--color-text-subtle)]" /><h4 className="font-bold text-[var(--color-text-strong)]">No Patients Found</h4><p className="text-xs text-[var(--color-text-muted)] mt-1">{searchTerm ? "Try a different search term." : "Assigned patients will appear here."}</p></div>}</AnimatePresence>
                     </div>
                 </aside>
                 <main className={`w-full min-h-0 flex-shrink-0 flex flex-col bg-[var(--color-bg-app)] transition-transform duration-300 ease-in-out md:w-2/3 md:relative md:translate-x-0 lg:w-3/4 ${isChatVisible ? 'translate-x-0 relative' : 'translate-x-full absolute inset-y-0 right-0'}`}>
-                    {activeUser ? <ChatWindow key={activeUser.id} user={activeUser} nutritionistId={NUTRITIONIST_ID} onNewMessageSent={(text) => handleListUpdate({ sender_id: NUTRITIONIST_ID, receiver_id: activeUser.id, text, timestamp: new Date().toISOString(), is_read: true })} onChatClose={() => setIsChatVisible(false)} /> : <div className="hidden md:flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)] bg-[var(--color-bg-surface)]"><Inbox size={56} className="mb-3 opacity-30 text-[var(--color-primary)]" /><h3 className="text-xl font-bold text-[var(--color-text-strong)] font-[var(--font-primary)]">Welcome to your Inbox</h3><p className="text-sm mt-1">{patients.length > 0 ? "Select a conversation to begin." : "You have no assigned patients yet."}</p></div>}
+                    {activeUser ? <ChatWindow key={activeUser.id} user={activeUser} nutritionistId={NUTRITIONIST_ID} onNewMessageSent={handleActiveNewMessageSent} onChatClose={() => setIsChatVisible(false)} /> : <div className="hidden md:flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)] bg-[var(--color-bg-surface)]"><Inbox size={56} className="mb-3 opacity-30 text-[var(--color-primary)]" /><h3 className="text-xl font-bold text-[var(--color-text-strong)] font-[var(--font-primary)]">Welcome to your Inbox</h3><p className="text-sm mt-1">{patients.length > 0 ? "Select a conversation to begin." : "You have no assigned patients yet."}</p></div>}
                 </main>
             </div>
         </div>

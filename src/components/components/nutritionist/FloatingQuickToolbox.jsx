@@ -44,6 +44,7 @@ import {
 } from "../../../api/messagePatientApi";
 import useWebSockets from "../../../api/useWebSockets";
 import axiosInstance from "../../../api/axiosInstance";
+import { deduplicateAndMergeMessages, useChatScroll, ChatScrollControls } from "../messages/chatScrollUtils";
 
 const API_KEY = import.meta.env.VITE_GEMINI_API_KEY || "";
 const GEMINI_MODEL =
@@ -126,7 +127,23 @@ export const FloatingQuickToolbox = ({
   const [sendingChat, setSendingChat] = useState(false);
   const [chatInputText, setChatInputText] = useState("");
   const [myNutritionistInfo, setMyNutritionistInfo] = useState(null);
-  const chatBottomRef = useRef(null);
+  const chatContainerRef = useRef(null);
+  const assistantContainerRef = useRef(null);
+
+  const {
+    scrollState: chatScrollState,
+    hasUnseenBelow: chatHasUnseenBelow,
+    handleMessagesScroll: handleQuickChatScroll,
+    scrollToBottom: scrollQuickChatToBottom,
+    scrollChatUp: scrollQuickChatUp,
+    scrollChatDown: scrollQuickChatDown,
+  } = useChatScroll({
+    containerRef: chatContainerRef,
+    messages: chatMessages,
+    isLoading: !isOpen || isMinimized || activeTab !== "chat" || loadingChat,
+    currentUserId: user?.id,
+    resetKey: `${isOpen && !isMinimized && activeTab === "chat" ? "open" : "closed"}_${selectedPatient?.id || myNutritionistInfo?.id || "none"}`,
+  });
 
   // Normalize patient object
   const normalizePatient = (p) => ({
@@ -245,13 +262,6 @@ export const FloatingQuickToolbox = ({
     }
   }, [isOpen, isMinimized, activeTab, loadChatHistory]);
 
-  // Scroll to bottom on new message
-  useEffect(() => {
-    if (activeTab === "chat") {
-      chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [chatMessages, activeTab]);
-
   // Real-time WebSocket updates for chat
   const handleIncomingChatMessage = useCallback(
     (msg) => {
@@ -340,29 +350,7 @@ export const FloatingQuickToolbox = ({
         if (isStopped) return;
         const serverMsgs = res.data?.results || res.data || [];
         if (serverMsgs.length > 0) {
-          setChatMessages((prev) => {
-            const map = new Map();
-            prev.forEach((m) => map.set(String(m.id), m));
-            let hasNew = false;
-            serverMsgs.forEach((m) => {
-              const strId = String(m.id);
-              if (!map.has(strId)) {
-                // Find and remove matching temp message
-                for (const [key, val] of map.entries()) {
-                  if (key.startsWith("temp_") && val.text === (m.text || m.message)) {
-                    map.delete(key);
-                    break;
-                  }
-                }
-                map.set(strId, m);
-                hasNew = true;
-              }
-            });
-            if (!hasNew) return prev;
-            return Array.from(map.values()).sort(
-              (a, b) => new Date(a.timestamp) - new Date(b.timestamp)
-            );
-          });
+          setChatMessages((prev) => deduplicateAndMergeMessages(prev, serverMsgs));
         }
       } catch {
         // silent polling catch
@@ -554,7 +542,6 @@ export const FloatingQuickToolbox = ({
   ]);
   const [loadingAssistant, setLoadingAssistant] = useState(false);
   const [copiedAssistantIdx, setCopiedAssistantIdx] = useState(null);
-  const assistantBottomRef = useRef(null);
 
   const handleCopyAssistant = (text, idx) => {
     navigator.clipboard.writeText(text);
@@ -657,8 +644,9 @@ User question: "${userQuery}"`;
   };
 
   useEffect(() => {
-    if (activeTab === "assistant") {
-      assistantBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (activeTab === "assistant" && assistantContainerRef.current) {
+      const el = assistantContainerRef.current;
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
   }, [assistantMessages, activeTab]);
 
@@ -994,121 +982,136 @@ User question: "${userQuery}"`;
                   )}
 
                   {/* Message Thread */}
-                  <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 custom-scrollbar">
-                    {loadingChat ? (
-                      <div className="flex flex-col items-center justify-center h-full text-xs text-[var(--color-text-muted)] py-10">
-                        <Loader2 size={22} className="animate-spin text-[var(--color-primary)] mb-2" />
-                        Loading conversation history...
-                      </div>
-                    ) : chatMessages.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center h-full text-center p-6 text-[var(--color-text-muted)]">
-                        <div className="p-3 bg-[var(--color-primary-bg-subtle)] text-[var(--color-primary)] rounded-2xl mb-2">
-                          <MessageSquare size={24} />
+                  <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+                    <div
+                      ref={chatContainerRef}
+                      onScroll={handleQuickChatScroll}
+                      style={{ overflowAnchor: "none" }}
+                      className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 custom-scrollbar"
+                    >
+                      {loadingChat ? (
+                        <div className="flex flex-col items-center justify-center h-full text-xs text-[var(--color-text-muted)] py-10">
+                          <Loader2 size={22} className="animate-spin text-[var(--color-primary)] mb-2" />
+                          Loading conversation history...
                         </div>
-                        <p className="text-xs font-bold text-[var(--color-text-strong)]">
-                          {effectiveRole === "user"
-                            ? myNutritionistInfo
-                              ? "Message Your Nutritionist"
-                              : "No Assigned Nutritionist Yet"
-                            : "Start the Consultation"}
-                        </p>
-                        <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 max-w-[240px]">
-                          {effectiveRole === "user"
-                            ? myNutritionistInfo
-                              ? "Send a question about your diet plan, update your meals, or ask for guidance."
-                              : "You don't have an assigned nutritionist yet. Our AI Health & Nutrition Assistant is ready to help!"
-                            : "Send a quick message, diet recommendation, or clinical note to the patient."}
-                        </p>
-                        {effectiveRole === "user" && !myNutritionistInfo && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("assistant")}
-                            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--color-primary)] text-white text-xs font-semibold shadow-xs hover:bg-[var(--color-primary-hover)] transition-all cursor-pointer"
-                          >
-                            <Sparkles size={13} />
-                            Ask AI Assistant
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      chatMessages.map((msg, idx) => {
-                        const isMe =
-                          String(msg.sender_id) === String(user?.id) ||
-                          String(msg.sender) === String(user?.id);
-                        const isSending = msg.status === "sending";
-                        const isFailed = msg.status === "failed";
-
-                        return (
-                          <div
-                            key={msg.id || idx}
-                            className={`flex ${isMe ? "justify-end" : "justify-start"}`}
-                          >
-                            <div
-                              className={`max-w-[85%] p-3 rounded-2xl text-xs leading-relaxed shadow-2xs transition-all ${
-                                isMe
-                                  ? isFailed
-                                    ? "bg-red-600 text-white rounded-tr-none font-medium border border-red-500 shadow-md"
-                                    : "bg-[var(--color-primary)] text-[var(--color-text-on-primary)] rounded-tr-none font-medium"
-                                  : "bg-[var(--color-bg-surface)] text-[var(--color-text-strong)] border border-[var(--color-border-default)] rounded-tl-none"
-                              } ${isSending ? "opacity-75" : "opacity-100"}`}
+                      ) : chatMessages.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center h-full text-center p-6 text-[var(--color-text-muted)]">
+                          <div className="p-3 bg-[var(--color-primary-bg-subtle)] text-[var(--color-primary)] rounded-2xl mb-2">
+                            <MessageSquare size={24} />
+                          </div>
+                          <p className="text-xs font-bold text-[var(--color-text-strong)]">
+                            {effectiveRole === "user"
+                              ? myNutritionistInfo
+                                ? "Message Your Nutritionist"
+                                : "No Assigned Nutritionist Yet"
+                              : "Start the Consultation"}
+                          </p>
+                          <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 max-w-[240px]">
+                            {effectiveRole === "user"
+                              ? myNutritionistInfo
+                                ? "Send a question about your diet plan, update your meals, or ask for guidance."
+                                : "You don't have an assigned nutritionist yet. Our AI Health & Nutrition Assistant is ready to help!"
+                              : "Send a quick message, diet recommendation, or clinical note to the patient."}
+                          </p>
+                          {effectiveRole === "user" && !myNutritionistInfo && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("assistant")}
+                              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--color-primary)] text-white text-xs font-semibold shadow-xs hover:bg-[var(--color-primary-hover)] transition-all cursor-pointer"
                             >
-                              <p className="whitespace-pre-wrap">{msg.text || msg.message}</p>
+                              <Sparkles size={13} />
+                              Ask AI Assistant
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        chatMessages.map((msg, idx) => {
+                          const isMe =
+                            String(msg.sender_id) === String(user?.id) ||
+                            String(msg.sender) === String(user?.id);
+                          const isSending = msg.status === "sending";
+                          const isFailed = msg.status === "failed";
 
-                              <div className="flex items-center justify-end gap-1.5 mt-1.5 flex-wrap">
-                                {isMe && isSending && (
-                                  <div className="flex items-center gap-1 text-[9px] text-white/80 font-medium">
-                                    <Clock size={10} className="animate-spin" />
-                                    <span>Sending...</span>
-                                  </div>
-                                )}
+                          return (
+                            <div
+                              key={msg.id || idx}
+                              className={`flex ${isMe ? "justify-end" : "justify-start"}`}
+                            >
+                              <div
+                                className={`max-w-[85%] p-3 rounded-2xl text-xs leading-relaxed shadow-2xs transition-all ${
+                                  isMe
+                                    ? isFailed
+                                      ? "bg-red-600 text-white rounded-tr-none font-medium border border-red-500 shadow-md"
+                                      : "bg-[var(--color-primary)] text-[var(--color-text-on-primary)] rounded-tr-none font-medium"
+                                    : "bg-[var(--color-bg-surface)] text-[var(--color-text-strong)] border border-[var(--color-border-default)] rounded-tl-none"
+                                } ${isSending ? "opacity-75" : "opacity-100"}`}
+                              >
+                                <p className="whitespace-pre-wrap">{msg.text || msg.message}</p>
 
-                                {isMe && isFailed && (
-                                  <div className="flex items-center gap-1.5 text-[10px] text-red-100 font-semibold">
-                                    <AlertCircle size={11} className="shrink-0 text-red-200" />
-                                    <span>Failed</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRetryChatMessage(msg)}
-                                      className="underline hover:text-white cursor-pointer ml-1 font-bold"
+                                <div className="flex items-center justify-end gap-1.5 mt-1.5 flex-wrap">
+                                  {isMe && isSending && (
+                                    <div className="flex items-center gap-1 text-[9px] text-white/80 font-medium">
+                                      <Clock size={10} className="animate-spin" />
+                                      <span>Sending...</span>
+                                    </div>
+                                  )}
+
+                                  {isMe && isFailed && (
+                                    <div className="flex items-center gap-1.5 text-[10px] text-red-100 font-semibold">
+                                      <AlertCircle size={11} className="shrink-0 text-red-200" />
+                                      <span>Failed</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRetryChatMessage(msg)}
+                                        className="underline hover:text-white cursor-pointer ml-1 font-bold"
+                                      >
+                                        Retry
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteFailedMessage(msg.id)}
+                                        className="text-white/70 hover:text-white cursor-pointer ml-1"
+                                        title="Dismiss"
+                                      >
+                                        <X size={11} />
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {!isFailed && (
+                                    <span
+                                      className={`text-[9px] ${
+                                        isMe ? "text-white/75" : "text-[var(--color-text-muted)]"
+                                      }`}
                                     >
-                                      Retry
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteFailedMessage(msg.id)}
-                                      className="text-white/70 hover:text-white cursor-pointer ml-1"
-                                      title="Dismiss"
-                                    >
-                                      <X size={11} />
-                                    </button>
-                                  </div>
-                                )}
+                                      {msg.timestamp
+                                        ? new Date(msg.timestamp).toLocaleTimeString([], {
+                                            hour: "2-digit",
+                                            minute: "2-digit",
+                                          })
+                                        : ""}
+                                    </span>
+                                  )}
 
-                                {!isFailed && (
-                                  <span
-                                    className={`text-[9px] ${
-                                      isMe ? "text-white/75" : "text-[var(--color-text-muted)]"
-                                    }`}
-                                  >
-                                    {msg.timestamp
-                                      ? new Date(msg.timestamp).toLocaleTimeString([], {
-                                          hour: "2-digit",
-                                          minute: "2-digit",
-                                        })
-                                      : ""}
-                                  </span>
-                                )}
-
-                                {isMe && !isSending && !isFailed && (
-                                  <Check size={11} className="text-white/75 ml-0.5" />
-                                )}
+                                  {isMe && !isSending && !isFailed && (
+                                    <Check size={11} className="text-white/75 ml-0.5" />
+                                  )}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })
-                    )}
-                    <div ref={chatBottomRef} />
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <ChatScrollControls
+                      scrollState={chatScrollState}
+                      hasUnseenBelow={chatHasUnseenBelow}
+                      onScrollUp={scrollQuickChatUp}
+                      onScrollDown={scrollQuickChatDown}
+                      onScrollToBottom={() => scrollQuickChatToBottom(true)}
+                      compact
+                    />
                   </div>
 
                   {/* Nutritionist Quick Snippets */}
@@ -1189,7 +1192,11 @@ User question: "${userQuery}"`;
                   </div>
 
                   {/* Messages */}
-                  <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 custom-scrollbar">
+                  <div
+                    ref={assistantContainerRef}
+                    style={{ overflowAnchor: "none" }}
+                    className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 custom-scrollbar"
+                  >
                     {assistantMessages.map((msg, idx) => (
                       <div
                         key={idx}
@@ -1251,8 +1258,6 @@ User question: "${userQuery}"`;
                         </div>
                       </div>
                     )}
-
-                    <div ref={assistantBottomRef} />
                   </div>
 
                   {/* Suggested Prompts */}

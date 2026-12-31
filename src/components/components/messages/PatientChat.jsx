@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Smile, AlertCircle, Clock, MessageSquare, Mail, Phone, UserCheck, ArrowDown } from 'lucide-react';
+import { Send, Smile, AlertCircle, Clock, MessageSquare, Mail, Phone, UserCheck } from 'lucide-react';
 import { getMessages, sendMessage, markMessageAsRead, getMyNutritionist } from '../../../api/messagePatientApi';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import EmojiPicker from 'emoji-picker-react';
 import useWebSockets from '../../../api/useWebSockets';
+import { deduplicateAndMergeMessages, useChatScroll, ChatScrollControls } from './chatScrollUtils';
 
 // --- CHANGE: IMPORT THE NEW FUNCTION FROM THE NOTIFICATION COMPONENT ---
 import { clearMessageNotifications } from '../NotificationDropdown';
@@ -68,11 +69,11 @@ const InitialsAvatar = ({ name, size = "w-11 h-11", className = "" }) => {
 };
 const formatTime = (timestamp) => { if (!timestamp) return ''; return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
 
-const ChatMessage = ({ message, senderType, nutritionist, onRetry }) => {
+const ChatMessage = React.memo(({ message, senderType, nutritionist, onRetry }) => {
   const isPatient = senderType === 'patient';
   const messageStatus = message.status;
   return (
-    <motion.div initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease: [0.25, 1, 0.5, 1] }} layout className={`flex my-2 items-end gap-3 ${isPatient ? 'justify-end' : 'justify-start'}`}>
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }} className={`flex my-2 items-end gap-3 ${isPatient ? 'justify-end' : 'justify-start'}`}>
       {!isPatient && <InitialsAvatar name={nutritionist.full_name} size="w-10 h-10"/>}
       <div className={`px-4 py-3 rounded-2xl max-w-md md:max-w-xl shadow-md font-[var(--font-secondary)] ${isPatient ? 'bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] text-[var(--color-text-on-primary)] rounded-br-lg rounded-tl-2xl' : 'bg-[var(--color-bg-surface-alt)] text-[var(--color-text-default)] rounded-bl-lg rounded-tr-2xl'}`}>
         <p className="break-words leading-relaxed whitespace-pre-wrap">{message.text}</p>
@@ -109,7 +110,7 @@ const ChatMessage = ({ message, senderType, nutritionist, onRetry }) => {
       </div>
     </motion.div>
   );
-};
+});
 
 const AwaitingNutritionistUI = () => {
     return (
@@ -124,53 +125,6 @@ const AwaitingNutritionistUI = () => {
 };
 
 
-const deduplicateAndMergeMessages = (prevMessages, incoming) => {
-    const incomingList = Array.isArray(incoming) ? incoming : (incoming ? [incoming] : []);
-    if (!incomingList.length) return prevMessages;
-
-    let updated = [...prevMessages];
-
-    for (const newMsg of incomingList) {
-        if (!newMsg || (!newMsg.text && !newMsg.message)) continue;
-        const newIdStr = String(newMsg.id ?? '');
-        const newText = (newMsg.text || newMsg.message || '').trim();
-        const newSenderId = String(newMsg.sender_id || newMsg.sender?.id || '');
-
-        const existingIndexById = updated.findIndex(
-            m => m.id && !String(m.id).startsWith('temp_') && String(m.id) === newIdStr
-        );
-
-        if (existingIndexById !== -1) {
-            updated[existingIndexById] = { ...updated[existingIndexById], ...newMsg };
-            continue;
-        }
-
-        const tempIndex = updated.findIndex(
-            m => String(m.id).startsWith('temp_') &&
-                 String(m.sender_id || m.sender?.id || '') === newSenderId &&
-                 (m.text || '').trim() === newText
-        );
-
-        if (tempIndex !== -1) {
-            updated[tempIndex] = { ...newMsg, status: 'sent' };
-        } else {
-            updated.push(newMsg);
-        }
-    }
-
-    const seenIds = new Set();
-    const finalMessages = [];
-    for (const msg of updated) {
-        const idKey = String(msg.id);
-        if (!seenIds.has(idKey)) {
-            seenIds.add(idKey);
-            finalMessages.push(msg);
-        }
-    }
-
-    return finalMessages.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-};
-
 const PatientChatPage = () => {
   const { user, loading: authLoading } = useAuth();
   const [nutritionistsList, setNutritionistsList] = useState([]);
@@ -184,64 +138,27 @@ const PatientChatPage = () => {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const emojiPickerRef = useRef(null);
   const messagesContainerRef = useRef(null);
-  const messagesEndRef = useRef(null);
-  const isNearBottomRef = useRef(true);
-  const hasInitialScrolledRef = useRef(false);
-  const prevMessageCountRef = useRef(0);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
-  const scrollToBottom = useCallback((smooth = true) => {
-    const el = messagesContainerRef.current;
-    if (!el) return;
-    el.scrollTo({
-      top: el.scrollHeight,
-      behavior: smooth ? 'smooth' : 'auto',
-    });
-    isNearBottomRef.current = true;
-    setShowScrollToBottom(false);
-    setHasUnseenBelow(false);
-  }, []);
-
-  const handleMessagesScroll = useCallback(() => {
-    const el = messagesContainerRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distanceFromBottom < 120;
-    isNearBottomRef.current = nearBottom;
-    setShowScrollToBottom(!nearBottom && el.scrollHeight > el.clientHeight + 40);
-    if (nearBottom) setHasUnseenBelow(false);
-  }, []);
-
-  useEffect(() => {
-    if (isLoading) return;
-    const prevCount = prevMessageCountRef.current;
-    const currCount = messages.length;
-    prevMessageCountRef.current = currCount;
-
-    if (!hasInitialScrolledRef.current && currCount > 0) {
-      hasInitialScrolledRef.current = true;
-      requestAnimationFrame(() => scrollToBottom(false));
-      return;
-    }
-
-    if (currCount > prevCount) {
-      const latestMsg = messages[currCount - 1];
-      const sentByMe = user?.id && String(latestMsg?.sender_id) === String(user.id);
-      if (sentByMe || isNearBottomRef.current) {
-        requestAnimationFrame(() => scrollToBottom(true));
-      } else {
-        setHasUnseenBelow(true);
-        setShowScrollToBottom(true);
-      }
-    }
-  }, [messages, isLoading, user?.id, scrollToBottom]);
+  const {
+    scrollState,
+    hasUnseenBelow,
+    handleMessagesScroll,
+    scrollToBottom,
+    scrollChatUp,
+    scrollChatDown,
+  } = useChatScroll({
+    containerRef: messagesContainerRef,
+    messages,
+    isLoading: isLoading || isPageLoading,
+    currentUserId: user?.id,
+    resetKey: nutritionist?.id || 'none',
+  });
 
   useClickOutside(emojiPickerRef, () => setShowEmojiPicker(false));
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) { setError("You must be logged in to chat."); setIsPageLoading(false); return; }
+    if (!user?.id) { setError("You must be logged in to chat."); setIsPageLoading(false); return; }
     const fetchInitialData = async () => {
       try {
         const nutritionistResponse = await getMyNutritionist();
@@ -265,15 +182,13 @@ const PatientChatPage = () => {
       } finally { setIsPageLoading(false); setIsLoading(false); }
     };
     fetchInitialData();
-  }, [user, authLoading]);
+  }, [user?.id, authLoading]);
 
   const handleSelectNutritionist = async (targetNutri) => {
     if (!targetNutri || String(targetNutri.id) === String(nutritionist?.id)) return;
     setNutritionist(targetNutri);
     setMessages([]);
     setIsLoading(true);
-    hasInitialScrolledRef.current = false;
-    prevMessageCountRef.current = 0;
     try {
       const messagesResponse = await getMessages({ partner_id: targetNutri.id });
       const serverMessages = messagesResponse?.data?.results || messagesResponse?.data || [];
@@ -434,7 +349,7 @@ const PatientChatPage = () => {
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] mb-2 px-1">
                   Your Nutritionists ({nutritionistsList.length})
                 </p>
-                <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                <div className="space-y-1.5 max-h-48 overflow-y-auto overscroll-contain custom-scrollbar pr-1">
                   {nutritionistsList.map((n) => {
                     const isActive = String(n.id) === String(nutritionist?.id);
                     return (
@@ -520,37 +435,36 @@ const PatientChatPage = () => {
             </div>
           )}
 
-          <div
-            ref={messagesContainerRef}
-            onScroll={handleMessagesScroll}
-            className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto custom-scrollbar bg-[var(--color-bg-app)] bg-[url('/assets/chat-bg-pattern.png')] bg-cover bg-center"
-          >
-            {isLoading ? (
-               <div className="flex items-center justify-center h-full"><PulsingDotsLoader text="Loading Messages..." /></div>
-            ) : messages.length > 0 ? (
-              messages.map(msg => (
-                <ChatMessage key={msg.id} message={msg} senderType={msg.sender_id === user.id ? 'patient' : 'nutritionist'} nutritionist={nutritionist} onRetry={handleRetry} />
-              ))
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]">
-                <MessageSquare size={56} className="mb-4 opacity-50" />
-                <h4 className="text-lg font-semibold font-[var(--font-primary)] text-[var(--color-text-strong)]">Start the Conversation</h4>
-                <p className="font-[var(--font-secondary)]">Send the first message to your nutritionist.</p>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {showScrollToBottom && (
-            <button
-              type="button"
-              onClick={() => scrollToBottom(true)}
-              className="absolute right-6 bottom-24 z-20 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--color-primary)] text-white text-xs font-bold shadow-lg hover:bg-[var(--color-primary-hover)] transition-all cursor-pointer"
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+              style={{ overflowAnchor: 'none' }}
+              className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto overscroll-contain custom-scrollbar bg-[var(--color-bg-app)] bg-[url('/assets/chat-bg-pattern.png')] bg-cover bg-center"
             >
-              <ArrowDown size={14} />
-              <span>{hasUnseenBelow ? "New messages" : "Latest"}</span>
-            </button>
-          )}
+              {isLoading ? (
+                 <div className="flex items-center justify-center h-full"><PulsingDotsLoader text="Loading Messages..." /></div>
+              ) : messages.length > 0 ? (
+                messages.map(msg => (
+                  <ChatMessage key={msg.id} message={msg} senderType={msg.sender_id === user.id ? 'patient' : 'nutritionist'} nutritionist={nutritionist} onRetry={handleRetry} />
+                ))
+              ) : (
+                <div className="flex flex-col items-center justify-center h-full text-center text-[var(--color-text-muted)]">
+                  <MessageSquare size={56} className="mb-4 opacity-50" />
+                  <h4 className="text-lg font-semibold font-[var(--font-primary)] text-[var(--color-text-strong)]">Start the Conversation</h4>
+                  <p className="font-[var(--font-secondary)]">Send the first message to your nutritionist.</p>
+                </div>
+              )}
+            </div>
+
+            <ChatScrollControls
+              scrollState={scrollState}
+              hasUnseenBelow={hasUnseenBelow}
+              onScrollUp={scrollChatUp}
+              onScrollDown={scrollChatDown}
+              onScrollToBottom={() => scrollToBottom(true)}
+            />
+          </div>
           
           <footer className="p-3 sm:p-4 bg-[var(--color-bg-surface-glass)] backdrop-blur-lg border-t border-[var(--color-border-default)] flex-shrink-0 z-10">
             <div className="relative">
